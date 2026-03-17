@@ -1,97 +1,98 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Hono oRPC Chat"
+description: "A modern TypeScript full-stack chat application showcasing end-to-end type safety with Hono, oRPC, Drizzle ORM, Better-Auth, TanStack Router/Query, and AI integration."
 ---
 
-## Setting up
+## What is Hono oRPC Chat?
 
-Get your documentation site up and running in minutes.
+Hono oRPC Chat is a production-ready full-stack chat application built entirely in TypeScript. It demonstrates how modern TypeScript ecosystem libraries work together to create a type-safe, real-time application — from the database layer all the way to the React UI.
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
+The application features real-time messaging, AI assistant integration, social authentication, and channel-based communication — all with zero type gaps across the entire stack.
 
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get the application running locally in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Project Structure" icon="folder-tree" href="/project-structure">
+    Explore the monorepo layout and workspace organization
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Architecture Overview" icon="diagram-project" href="/architecture/overview">
+    Understand how the layers connect end-to-end
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api-reference/overview">
+    Browse all available API endpoints
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Key Features
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="End-to-End Type Safety" icon="shield-check">
+    oRPC contracts enforce type consistency from Drizzle schemas through API handlers to TanStack Query hooks — compile-time safety at every layer.
+  </Card>
+  <Card title="Real-Time Messaging" icon="bolt">
+    Server-Sent Events (SSE) stream messages to all channel members instantly using oRPC's built-in `EventPublisher` and `eventIterator`.
+  </Card>
+  <Card title="AI Assistant" icon="robot">
+    Mention `@ai` in any channel to trigger an AI response. Supports multiple OpenRouter models with configurable context windows and tool calling.
+  </Card>
+  <Card title="Authentication" icon="lock">
+    Better-Auth handles email/password and Google OAuth with secure sessions, CSRF protection, and TypeScript-native type inference.
+  </Card>
+  <Card title="Channel Management" icon="users">
+    Create channels, invite members, manage roles (owner/member), configure per-channel AI settings, and control access with middleware guards.
+  </Card>
+  <Card title="Drizzle ORM" icon="database">
+    SQL-like TypeScript ORM with automatic Zod schema generation from table definitions — one source of truth for database and validation schemas.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Technology Stack
 
-## Need inspiration?
+<CardGroup cols={3}>
+  <Card title="Hono" icon="server" href="/backend/hono-orpc">
+    Ultra-fast web framework for the backend API server
+  </Card>
+  <Card title="oRPC" icon="arrows-left-right" href="/backend/contracts">
+    Type-safe RPC with auto-generated OpenAPI docs
+  </Card>
+  <Card title="Drizzle ORM" icon="database" href="/backend/database/drizzle-orm">
+    TypeScript ORM with Zod schema generation
+  </Card>
+  <Card title="Better-Auth" icon="key" href="/backend/auth/better-auth">
+    Modern authentication with multiple providers
+  </Card>
+  <Card title="TanStack Router" icon="route" href="/frontend/tanstack-router">
+    File-based type-safe routing with route guards
+  </Card>
+  <Card title="TanStack Query" icon="arrow-rotate-right" href="/frontend/tanstack-query">
+    Powerful data fetching and caching with oRPC integration
+  </Card>
+  <Card title="Vercel AI SDK" icon="sparkles" href="/ai/overview">
+    Provider-agnostic AI with tool calling support
+  </Card>
+  <Card title="Bun" icon="terminal" href="/architecture/monorepo">
+    Fast JavaScript runtime and monorepo workspace manager
+  </Card>
+  <Card title="Zod" icon="check-circle" href="/architecture/type-safety">
+    Runtime validation and TypeScript type inference
+  </Card>
+</CardGroup>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+## How It All Connects
+
+The key insight of this project is how each library reinforces the others:
+
+- **oRPC contracts** define the API shape once — TanStack Query hooks are generated automatically
+- **Drizzle tables** define the database schema once — Zod validators are generated automatically  
+- **TypeScript types** flow from database through API contracts to React components with zero gaps
+- **Real-time streams** are type-safe because oRPC's `eventIterator` carries full TypeScript types
+
+<CardGroup cols={2}>
+  <Card title="Explore the Backend" icon="server" href="/backend/hono-orpc">
+    Learn how Hono and oRPC power the API layer
+  </Card>
+  <Card title="Explore the Frontend" icon="browser" href="/frontend/overview">
+    See how TanStack Router and Query integrate with oRPC
+  </Card>
+</CardGroup>

@@ -1,0 +1,59 @@
+---
+title: "Introduction"
+description: "Hono oRPC Chat is a full-stack TypeScript monorepo that showcases the latest TypeScript ecosystem libraries and best practices for building type-safe applications."
+---
+
+## What is Hono oRPC Chat?
+
+Hono oRPC Chat is a production-grade reference application demonstrating how the modern TypeScript ecosystem fits together. It is a real-time group chat application with AI assistant support, built as a Bun workspaces monorepo. Every layer of the stack — from the PostgreSQL database to the React UI — is connected by unbroken TypeScript types with no manual type duplication.
+
+The project is not just about any one library. It shows the **multiplicative effect** of combining the right tools:
+
+- **oRPC** contracts become **TanStack Query** hooks automatically
+- **Drizzle** schemas generate **Zod** validators seamlessly
+- **Vercel AI SDK** tools integrate with type-safe API endpoints
+- **TanStack Router** provides compile-time route validation
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="User authentication" icon="lock">
+    Email/password and Google OAuth via Better-Auth, with CSRF protection, secure sessions, and full TypeScript inference.
+  </Card>
+  <Card title="Channel management" icon="comments">
+    Create, join, and manage chat channels with role-based permissions enforced at the API contract level.
+  </Card>
+  <Card title="Real-time messaging" icon="bolt">
+    Server-Sent Events delivered through oRPC's `eventIterator` and `EventPublisher` — typed end-to-end.
+  </Card>
+  <Card title="AI assistant" icon="robot">
+    Mention `@ai` in any channel to trigger context-aware responses. Supports multiple OpenRouter models and Vercel AI SDK tool calling.
+  </Card>
+  <Card title="Auto-generated OpenAPI" icon="file-code">
+    oRPC generates an OpenAPI spec directly from Zod schemas and route definitions — no separate spec file required.
+  </Card>
+  <Card title="End-to-end type safety" icon="shield-check">
+    Zero type gaps from the database table definition to the React component prop. Compile-time error detection across the entire stack.
+  </Card>
+</CardGroup>
+
+## Technology stack
+
+| Layer | Technology | Purpose |
+|---|---|---|
+| Runtime | **Bun** | JavaScript runtime, package manager, and workspace orchestrator |
+| Backend framework | **Hono** | Ultra-fast, lightweight web framework with native Request/Response |
+| API layer | **oRPC** | Type-safe RPC with auto-generated OpenAPI documentation |
+| Database | **Drizzle ORM** | SQL-first ORM with full TypeScript inference and Zod schema generation |
+| Database host | **Neon (PostgreSQL)** | Serverless PostgreSQL via `@neondatabase/serverless` |
+| Authentication | **Better-Auth** | Multi-provider auth (email/password + Google OAuth) |
+| AI | **Vercel AI SDK + OpenRouter** | Multi-model AI with type-safe tool calling |
+| Frontend framework | **React 19** | Latest React with concurrent features |
+| Routing | **TanStack Router** | File-based, type-safe routing with loaders and route guards |
+| Data fetching | **TanStack Query** | Query caching, background refetching, and streaming queries |
+| Styling | **Tailwind CSS 4 + Shadcn/ui** | Utility-first styles with accessible Radix-based components |
+| Build tool | **Vite** | Fast dev server and optimized production builds |
+
+## Ready to get started?
+
+Follow the [Quickstart](/quickstart) to clone the repository and run the application locally in a few minutes.

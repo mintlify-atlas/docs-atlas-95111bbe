@@ -1,0 +1,159 @@
+---
+title: "Drizzle ORM"
+description: "How Drizzle ORM is configured and used for database access in this project."
+---
+
+[Drizzle ORM](https://orm.drizzle.team) is the database toolkit for this project. It provides a type-safe SQL query builder, relational query API, schema-as-code, and integrated migration tooling — all backed by the Neon serverless PostgreSQL driver.
+
+## DB package
+
+All database concerns live in the `@hono-orpc/db` package (`packages/db`). The package exports three entry points:
+
+| Export | Path | Contents |
+|---|---|---|
+| `@hono-orpc/db` | `src/index.ts` | The `db` client instance |
+| `@hono-orpc/db/schema` | `src/schema/index.ts` | Zod schemas derived from tables |
+| `@hono-orpc/db/tables` | `src/tables/index.ts` | Raw Drizzle table definitions |
+
+## Client configuration
+
+The `db` client is created once and exported as a singleton:
+
+```typescript packages/db/src/index.ts
+import { drizzle } from "drizzle-orm/neon-http";
+import * as schema from "./tables";
+
+// biome-ignore lint/style/noNonNullAssertion: DATABASE_URL is set in the .env file
+const db = drizzle(process.env.DATABASE_URL!, { schema });
+
+export default db;
+```
+
+- `drizzle-orm/neon-http` — uses the Neon HTTP driver which is compatible with serverless/edge runtimes
+- `schema` — passing the full schema object enables the relational query API (`db.query.*`)
+- `DATABASE_URL` — a standard PostgreSQL connection string, set in the environment
+
+## Query patterns
+
+### Relational queries (`db.query`)
+
+Relational queries use the Drizzle query builder and support eager loading with the `with:` option:
+
+```typescript
+// Fetch user's channels via the join table
+const userChannels = await db.query.channelParticipant.findMany({
+  where: eq(channelParticipant.userId, context.user.id),
+  with: {
+    channel: true,
+  },
+});
+```
+
+```typescript
+// Fetch a channel with nested participants and their users
+const ch = await db.query.channel.findFirst({
+  where: eq(channel.uuid, input.uuid),
+  with: {
+    participants: {
+      with: {
+        user: true,
+      },
+    },
+  },
+});
+```
+
+```typescript
+// Fetch messages ordered by time, limited for AI context window
+const lastMessages = await db.query.message.findMany({
+  where: eq(message.channelUuid, channelUuid),
+  orderBy: desc(message.createdAt),
+  limit: channelAISettings.maxMessages,
+  with: {
+    sender: true,
+  },
+});
+```
+
+### Insert with returning
+
+Drizzle's `.returning()` gives back the inserted row(s) in one round-trip:
+
+```typescript
+const [ch] = await db
+  .insert(channel)
+  .values({
+    ...input,
+    ownerId: context.user.id,
+  })
+  .returning();
+
+if (!ch) {
+  throw errors.INTERNAL_SERVER_ERROR({ message: "Failed to create channel" });
+}
+```
+
+### Batch insert
+
+```typescript
+await db.insert(channelParticipant).values([
+  {
+    channelUuid: ch.uuid,
+    userId: context.user.id,
+    role: "owner",
+  },
+  ...input.members.map((userId) => ({
+    channelUuid: ch.uuid,
+    userId,
+  })),
+]);
+```
+
+### Update
+
+```typescript
+await db
+  .update(channel)
+  .set({ settings: input.settings })
+  .where(eq(channel.uuid, input.uuid));
+```
+
+### Delete with compound condition
+
+```typescript
+await db
+  .delete(channelParticipant)
+  .where(
+    and(
+      eq(channelParticipant.channelUuid, input.uuid),
+      eq(channelParticipant.userId, input.memberId)
+    )
+  );
+```
+
+### Upsert (on conflict)
+
+Used to seed the AI bot user idempotently at startup:
+
+```typescript
+await db
+  .insert(user)
+  .values(CHAT_AI_USER)
+  .onConflictDoUpdate({
+    target: [user.id],
+    set: CHAT_AI_USER,
+  });
+```
+
+## Filter operators
+
+Drizzle filter operators are imported from `drizzle-orm`:
+
+| Operator | Used for |
+|---|---|
+| `eq` | Equality comparison |
+| `and` | Compound AND condition |
+| `or` | Compound OR condition |
+| `not` | Negation |
+| `like` | SQL `LIKE` pattern matching |
+| `desc` | Descending order |

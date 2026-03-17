@@ -1,0 +1,110 @@
+---
+title: "Authentication with Better-Auth"
+description: "How Better-Auth is configured to handle sessions, email/password login, and Google OAuth."
+---
+
+[Better-Auth](https://www.better-auth.com) is the authentication library used in this project. It manages sessions, hashes passwords, handles OAuth flows, and provides a framework-agnostic request handler that Hono delegates to.
+
+## Configuration
+
+The auth instance is created in `apps/api/src/lib/auth.ts`:
+
+```typescript apps/api/src/lib/auth.ts
+import db from "@hono-orpc/db";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+
+export const auth = betterAuth({
+  database: drizzleAdapter(db, {
+    provider: "pg",
+  }),
+  emailAndPassword: {
+    enabled: true,
+  },
+  socialProviders: {
+    google: {
+      prompt: "select_account",
+      clientId: process.env.GOOGLE_CLIENT_ID as string,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
+    },
+  },
+});
+```
+
+### `drizzleAdapter`
+
+Better-Auth uses the `drizzleAdapter` to read and write session, account, user, and verification data through the existing Drizzle `db` client. The `provider: "pg"` option tells the adapter to generate PostgreSQL-compatible SQL.
+
+The auth tables (`user`, `session`, `account`, `verification`) must exist in the database. They are defined in `packages/db/src/tables/auth.ts` and managed via Drizzle migrations.
+
+### Email and password
+
+Setting `emailAndPassword.enabled: true` activates the built-in email/password provider. Better-Auth handles:
+
+- Password hashing (argon2 by default)
+- Sign-up with duplicate email detection
+- Sign-in and session creation
+- The `/api/auth/sign-up/email` and `/api/auth/sign-in/email` endpoints
+
+### Google OAuth
+
+The `google` social provider is configured with `prompt: "select_account"` so users always see the account picker, even if they have an existing Google session in the browser. Credentials are read from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` environment variables.
+
+## Mounting the auth handler
+
+In `apps/api/src/index.ts`, all requests to `/api/auth/**` are forwarded directly to Better-Auth's `fetch`-compatible handler:
+
+```typescript apps/api/src/index.ts
+const app = new Hono()
+  .basePath("/api")
+  .on(["POST", "GET"], "/auth/**", (c) => auth.handler(c.req.raw));
+```
+
+Better-Auth exposes a range of endpoints under this prefix:
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/auth/sign-up/email` | POST | Register a new account |
+| `/api/auth/sign-in/email` | POST | Sign in with email and password |
+| `/api/auth/sign-in/social` | POST | Initiate Google OAuth flow |
+| `/api/auth/callback/google` | GET | OAuth callback from Google |
+| `/api/auth/get-session` | GET | Return the current session |
+| `/api/auth/sign-out` | POST | Invalidate the current session |
+
+## Validating sessions in middleware
+
+The auth middleware calls `auth.api.getSession()` with the raw request headers. Better-Auth reads the session cookie or bearer token from those headers and returns the session object, or `null` if none is present:
+
+```typescript apps/api/src/middlewares/auth-middleware.ts
+import { ORPCError, os } from "@orpc/server";
+import { auth } from "../lib/auth";
+
+export const authMiddleware = os
+  .$context<{ headers: Headers }>()
+  .middleware(async ({ context, next }) => {
+    const session = await auth.api.getSession({ headers: context.headers });
+
+    if (!session) {
+      throw new ORPCError("UNAUTHORIZED");
+    }
+
+    return next({
+      context: {
+        ...context,
+        user: session.user,
+      },
+    });
+  });
+```
+
+`session.user` is typed by Better-Auth and includes fields such as `id`, `name`, `email`, and `image`.
+
+## Required environment variables
+
+| Variable | Description |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string (used by the Drizzle adapter) |
+| `GOOGLE_CLIENT_ID` | OAuth 2.0 client ID from Google Cloud Console |
+| `GOOGLE_CLIENT_SECRET` | OAuth 2.0 client secret from Google Cloud Console |
+| `BETTER_AUTH_SECRET` | Secret used to sign session tokens |
+| `BETTER_AUTH_URL` | Public base URL of the API (used in OAuth redirect URIs) |

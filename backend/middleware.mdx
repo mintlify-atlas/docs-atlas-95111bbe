@@ -1,0 +1,159 @@
+---
+title: "Middleware"
+description: "The oRPC middleware chain that authenticates requests, validates channel membership, and extends the typed context object."
+---
+
+oRPC middleware in this project is built with the `os` (oRPC server) builder from `@orpc/server`. Each middleware declares the context type it requires, performs its check, and either throws an error or calls `next()` with an extended context.
+
+## `$context<T>()` — typing the incoming context
+
+All middleware in this project starts with `os.$context<T>()` to declare the minimum context type it expects as input:
+
+```typescript
+export const authMiddleware = os
+  .$context<{ headers: Headers }>()
+  .middleware(async ({ context, next }) => { ... });
+```
+
+This means TypeScript will only allow you to attach `authMiddleware` to a handler whose router was initialised with at least `{ headers: Headers }` in its context — enforced by `implement(contract).$context<{ headers: Headers }>()`.
+
+## Auth middleware
+
+The auth middleware reads the incoming `Headers`, calls Better-Auth's `getSession`, and injects the authenticated `user` into the context for downstream handlers.
+
+```typescript apps/api/src/middlewares/auth-middleware.ts
+import { ORPCError, os } from "@orpc/server";
+import { auth } from "../lib/auth";
+
+export const authMiddleware = os
+  .$context<{ headers: Headers }>()
+  .middleware(async ({ context, next }) => {
+    const session = await auth.api.getSession({ headers: context.headers });
+
+    if (!session) {
+      throw new ORPCError("UNAUTHORIZED");
+    }
+
+    return next({
+      context: {
+        ...context,
+        user: session.user,
+      },
+    });
+  });
+```
+
+After `authMiddleware` runs, the handler receives `context.user` typed as Better-Auth's `User` object. If there is no session the request is rejected immediately with an `UNAUTHORIZED` error before any handler logic executes.
+
+## User-in-channel middleware
+
+This middleware checks that the authenticated user is a participant of the channel specified in the input. It requires both `headers` and `user` in context — meaning it must run after `authMiddleware`.
+
+```typescript apps/api/src/middlewares/user-in-channel-middleware.ts
+import { ORPCError, os } from "@orpc/server";
+import type { User } from "better-auth";
+import { and, eq } from "drizzle-orm";
+import db from "packages/db/src";
+import { channelParticipant } from "packages/db/src/tables";
+
+export const userInChannelMiddleware = os
+  .$context<{ headers: Headers; user: User }>()
+  .middleware(async ({ context, next }, input: { uuid: string }) => {
+    const [userInChannel] = await db
+      .select()
+      .from(channelParticipant)
+      .where(
+        and(
+          eq(channelParticipant.channelUuid, input.uuid),
+          eq(channelParticipant.userId, context.user.id)
+        )
+      );
+
+    if (!userInChannel) {
+      throw new ORPCError("FORBIDDEN");
+    }
+
+    return next();
+  });
+```
+
+The second argument to `.middleware()` is typed as `input: { uuid: string }`. oRPC automatically provides the validated input here so the middleware can inspect it without any extra setup.
+
+## User-is-channel-owner middleware
+
+This middleware is applied to mutation endpoints that only the channel owner can perform (delete channel, update settings, add/remove members).
+
+```typescript apps/api/src/middlewares/user-is-channel-owner-middleware.ts
+import { channel } from "@hono-orpc/db/tables";
+import { ORPCError, os } from "@orpc/server";
+import type { User } from "better-auth";
+import { eq } from "drizzle-orm";
+import db from "packages/db/src";
+
+export const userIsChannelOwnerMiddleware = os
+  .$context<{ headers: Headers; user: User }>()
+  .middleware(async ({ context, next }, input: { uuid: string }) => {
+    const ch = await db.query.channel.findFirst({
+      where: eq(channel.uuid, input.uuid),
+    });
+
+    if (!ch) {
+      throw new ORPCError("NOT_FOUND");
+    }
+
+    if (ch.ownerId !== context.user.id) {
+      throw new ORPCError("FORBIDDEN");
+    }
+
+    return next();
+  });
+```
+
+If the channel does not exist it throws `NOT_FOUND`; if it exists but the requesting user is not the owner it throws `FORBIDDEN`.
+
+## Middleware application patterns
+
+<CardGroup cols={2}>
+  <Card title="Read-only + membership check" icon="eye">
+    ```typescript
+    chatRouter.getChannel
+      .use(authMiddleware)
+      .use(userInChannelMiddleware)
+    ```
+    Used for read endpoints where any member may access the resource.
+  </Card>
+  <Card title="Mutation + ownership check" icon="lock">
+    ```typescript
+    chatRouter.deleteChannel
+      .use(authMiddleware)
+      .use(userIsChannelOwnerMiddleware)
+    ```
+    Used for destructive operations restricted to the channel owner.
+  </Card>
+  <Card title="Auth only" icon="key">
+    ```typescript
+    chatRouter.getChannels
+      .use(authMiddleware)
+    ```
+    Used when membership is not per-resource (e.g. listing the user's own channels).
+  </Card>
+  <Card title="No auth" icon="globe">
+    ```typescript
+    healthRouter.health
+      .handler(() => ({ status: "ok" }))
+    ```
+    Public endpoints skip all middleware entirely.
+  </Card>
+</CardGroup>
+
+## Context type flow
+
+Context types widen as middleware runs:
+
+| Layer | Context type |
+|---|---|
+| Hono injects | `{ headers: Headers }` |
+| After `authMiddleware` | `{ headers: Headers, user: User }` |
+| After channel middleware | `{ headers: Headers, user: User }` (no new fields, but side-effects verified) |
+
+TypeScript enforces that each middleware can only be applied where its input context type is satisfied.

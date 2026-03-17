@@ -1,0 +1,209 @@
+---
+title: "Messages"
+description: "Send, retrieve, and stream messages in a channel"
+---
+
+All message endpoints are scoped to a channel. You must be a member of the channel to interact with its messages.
+
+---
+
+## GET /api/rpc/chat/channel/{uuid}/message
+
+Returns all messages in a channel, each including the sender's profile.
+
+**Authentication:** Required (must be a member)
+
+### Path parameters
+
+<ParamField path="uuid" type="string" required>
+  UUID of the channel.
+</ParamField>
+
+### Response
+
+An array of [Message](#message-object) objects, each extended with a `sender` field.
+
+<ResponseField name="sender" type="object | null">
+  <Expandable title="User properties">
+    <ResponseField name="id" type="string">User ID of the sender.</ResponseField>
+    <ResponseField name="name" type="string">Display name.</ResponseField>
+    <ResponseField name="email" type="string">Email address.</ResponseField>
+    <ResponseField name="image" type="string | null">Profile image URL.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Errors:** `FORBIDDEN` (not a member), `NOT_FOUND` (channel does not exist)
+
+### Example
+
+<CodeGroup>
+
+```bash curl
+curl https://example.com/api/rpc/chat/channel/018e8b2a-1c3d-7000-8000-abcdef012345/message \
+  -b cookies.txt
+```
+
+```ts TypeScript
+const messages = await orpc.chat.channel.message.getChannelMessages.query({
+  uuid: "018e8b2a-1c3d-7000-8000-abcdef012345",
+});
+```
+
+</CodeGroup>
+
+```json Response
+[
+  {
+    "uuid": "019a1c2b-3d4e-7000-8000-fedcba987654",
+    "content": "Hello, world!",
+    "channelUuid": "018e8b2a-1c3d-7000-8000-abcdef012345",
+    "senderId": "user_abc123",
+    "createdAt": "2024-01-15T10:35:00.000Z",
+    "sender": {
+      "id": "user_abc123",
+      "name": "Alice",
+      "email": "alice@example.com",
+      "image": null
+    }
+  }
+]
+```
+
+---
+
+## POST /api/rpc/chat/channel/{uuid}/message
+
+Sends a message to a channel.
+
+**Authentication:** Required (must be a member)
+
+### Path parameters
+
+<ParamField path="uuid" type="string" required>
+  UUID of the channel.
+</ParamField>
+
+### Request body
+
+<ParamField body="uuid" type="string" required>
+  UUID of the channel (also required in the request body).
+</ParamField>
+
+<ParamField body="content" type="string" required>
+  Text content of the message. Minimum 1 character.
+</ParamField>
+
+### Response
+
+The created [Message](#message-object) object.
+
+**Errors:** `FORBIDDEN` (not a member), `INTERNAL_SERVER_ERROR`
+
+<Note>
+  If the message content contains `@ai` and the channel has AI enabled (`settings.ai.enabled: true`), the server will asynchronously generate and stream an AI response into the channel. The AI reply appears as a separate message from the AI user.
+</Note>
+
+### Example
+
+<CodeGroup>
+
+```bash curl
+curl -X POST https://example.com/api/rpc/chat/channel/018e8b2a-1c3d-7000-8000-abcdef012345/message \
+  -b cookies.txt \
+  -H "Content-Type: application/json" \
+  -d '{"uuid": "018e8b2a-1c3d-7000-8000-abcdef012345", "content": "Hello!"}'
+```
+
+```ts TypeScript
+const message = await orpc.chat.channel.message.sendMessageToChannel.mutate({
+  uuid: "018e8b2a-1c3d-7000-8000-abcdef012345",
+  content: "Hello!",
+});
+```
+
+</CodeGroup>
+
+```json Response
+{
+  "uuid": "019a1c2b-3d4e-7000-8000-fedcba987654",
+  "content": "Hello!",
+  "channelUuid": "018e8b2a-1c3d-7000-8000-abcdef012345",
+  "senderId": "user_abc123",
+  "createdAt": "2024-01-15T10:35:00.000Z"
+}
+```
+
+---
+
+## GET /api/rpc/chat/channel/{uuid}/message/stream
+
+Opens a Server-Sent Events (SSE) stream that delivers new messages in real time as they are sent to the channel.
+
+**Authentication:** Required (must be a member)
+
+### Path parameters
+
+<ParamField path="uuid" type="string" required>
+  UUID of the channel to subscribe to.
+</ParamField>
+
+### Response
+
+A persistent SSE stream. Each event carries a [Message](#message-object) object extended with a `sender` field (same shape as the GET messages response).
+
+The stream uses oRPC's `eventIterator` — the connection stays open until the client disconnects or the server closes it.
+
+**Errors:** `FORBIDDEN` (not a member)
+
+### Example
+
+<CodeGroup>
+
+```ts TypeScript (oRPC client)
+for await (const message of orpc.chat.channel.message.streamChannelMessages.subscribe({
+  uuid: "018e8b2a-1c3d-7000-8000-abcdef012345",
+})) {
+  console.log(message.content, message.sender?.name);
+}
+```
+
+```ts TypeScript (native EventSource)
+const url =
+  "/api/rpc/chat/channel/018e8b2a-1c3d-7000-8000-abcdef012345/message/stream";
+const source = new EventSource(url, { withCredentials: true });
+
+source.onmessage = (event) => {
+  const message = JSON.parse(event.data);
+  console.log(message.content);
+};
+
+source.onerror = () => source.close();
+```
+
+</CodeGroup>
+
+---
+
+## Data types
+
+### Message object
+
+<ResponseField name="uuid" type="string">
+  Unique identifier (UUID v4) of the message.
+</ResponseField>
+
+<ResponseField name="content" type="string">
+  Text content of the message.
+</ResponseField>
+
+<ResponseField name="channelUuid" type="string">
+  UUID of the channel the message belongs to.
+</ResponseField>
+
+<ResponseField name="senderId" type="string">
+  ID of the user who sent the message.
+</ResponseField>
+
+<ResponseField name="createdAt" type="string">
+  ISO 8601 timestamp of when the message was created.
+</ResponseField>

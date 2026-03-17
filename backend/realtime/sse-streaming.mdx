@@ -1,0 +1,103 @@
+---
+title: "SSE Streaming"
+description: "How oRPC's eventIterator contract and async generator handlers enable real-time message streaming over Server-Sent Events."
+---
+
+Real-time messages are delivered to the browser using [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) (SSE). oRPC handles the wire protocol automatically — you only write a standard async generator function as your handler.
+
+## The streaming contract
+
+To declare a streaming procedure, wrap the output schema with `eventIterator`:
+
+```typescript apps/api/src/modules/chat/message/message.contract.ts
+import { messageSchema, userSchema } from "@hono-orpc/db/schema";
+import { eventIterator, oc } from "@orpc/contract";
+import { z } from "zod/v4";
+
+const streamChannelMessages = messageContract
+  .route({
+    method: "GET",
+    description: "Stream messages by channel",
+    path: "/chat/channel/{uuid}/message/stream",
+  })
+  .errors({
+    FORBIDDEN: {
+      message: "You are not a member of this channel",
+    },
+  })
+  .input(z.object({ uuid: z.uuid().describe("The uuid of the channel") }))
+  .output(
+    eventIterator(messageSchema.extend({ sender: userSchema.nullable() }))
+  );
+```
+
+`eventIterator(schema)` tells oRPC that this procedure:
+- Responds with an SSE stream rather than a single JSON payload
+- Each event in the stream is validated against `messageSchema.extend({ sender: userSchema.nullable() })`
+- The client-side type will be `AsyncIterable<Message & { sender: User | null }>`
+
+## The streaming handler
+
+The handler is an `async function*` — an async generator — that yields messages as they arrive from the `EventPublisher`:
+
+```typescript apps/api/src/modules/chat/message/message.router.ts
+const streamChannelMessages = messageRouter.streamChannelMessages
+  .use(authMiddleware)
+  .use(userInChannelMiddleware)
+  .handler(async function* ({ input, signal }) {
+    for await (const payload of publisher.subscribe(input.uuid, {
+      signal,
+    })) {
+      yield payload;
+    }
+  });
+```
+
+Key points:
+
+- **`async function*`** — the `function*` syntax makes this an async generator. Each `yield` sends one SSE event to the client.
+- **`input.uuid`** — used as the subscription key, so each client subscribes only to events for their channel.
+- **`signal`** — the `AbortSignal` from the request. Passing it to `publisher.subscribe()` ensures the subscription is cleaned up when the client disconnects or the connection times out.
+- **Middleware still runs** — `authMiddleware` and `userInChannelMiddleware` execute before the generator starts, so the client must be authenticated and a member of the channel before any events flow.
+
+## How SSE works end-to-end
+
+<Steps>
+  <Step title="Client opens an EventSource connection">
+    The frontend opens a `GET /api/rpc/chat/message/streamChannelMessages` connection (via oRPC's client, which uses the `EventSource` API under the hood).
+  </Step>
+
+  <Step title="Middleware validates the request">
+    `authMiddleware` checks the session cookie. `userInChannelMiddleware` verifies the user is a channel participant. If either check fails, the SSE connection is rejected with the appropriate error code.
+  </Step>
+
+  <Step title="Generator starts and subscribes">
+    The handler calls `publisher.subscribe(input.uuid, { signal })` and enters the `for await` loop, waiting for published messages.
+  </Step>
+
+  <Step title="Messages are yielded as SSE events">
+    When another user sends a message and calls `publisher.publish(channelUuid, payload)`, the generator receives the payload, yields it, and oRPC serialises it as a `data:` SSE event.
+  </Step>
+
+  <Step title="Connection cleanup on disconnect">
+    When the client disconnects, the browser closes the `EventSource`. The `AbortSignal` fires, `publisher.subscribe()` resolves, the `for await` loop exits, and the generator function returns — releasing all resources.
+  </Step>
+</Steps>
+
+## Abort signal and cleanup
+
+Passing `signal` to `publisher.subscribe()` is important for correctness:
+
+```typescript
+for await (const payload of publisher.subscribe(input.uuid, {
+  signal,   // ← AbortSignal from the request
+})) {
+  yield payload;
+}
+```
+
+Without the signal, disconnected clients would leave orphaned subscriptions in the publisher's internal map, leaking memory over time.
+
+<Note>
+The `signal` parameter is automatically provided by oRPC from the underlying `Request.signal`. You do not need to wire it up manually — just destructure it from the handler arguments alongside `input` and `context`.
+</Note>

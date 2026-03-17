@@ -1,0 +1,207 @@
+---
+title: "Architecture overview"
+description: "How the Hono oRPC Chat stack fits together and how data flows from the database to the React UI."
+---
+
+## High-level overview
+
+Hono oRPC Chat is a monorepo where every layer of the stack speaks the same TypeScript language. There are no hand-written API clients, no duplicated type definitions, and no separate OpenAPI YAML files. The architecture is deliberately end-to-end: a change to a database column propagates as a compile error all the way up to the UI component that renders it.
+
+## Data flow
+
+A request through the system follows this path:
+
+```
+PostgreSQL
+  └── Drizzle table definition (packages/db/src/tables/)
+        └── drizzle-zod createSelectSchema() → Zod type
+              └── oRPC contract (.input() / .output()) (apps/api/src/modules/)
+                    └── Hono handler (.handler()) (apps/api/src/modules/)
+                          └── Hono server → HTTP response
+                                └── oRPC OpenAPILink (apps/web/src/lib/orpc-client.ts)
+                                      └── TanStack Query hook (.queryOptions() / .mutationOptions())
+                                            └── React component (useSuspenseQueries / useMutation)
+```
+
+Every arrow in this chain is a TypeScript type boundary that the compiler checks. If a field is removed from the database schema, the compiler reports an error in the contract, the handler, and the React component — before any code ships.
+
+## Layer responsibilities
+
+### Database layer (`packages/db`)
+
+Drizzle ORM defines the source of truth for data shapes. Tables are written once in TypeScript:
+
+```typescript
+// packages/db/src/tables/chat.ts
+export const channel = pgTable("channel", {
+  uuid: uuid().notNull().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  settings: json()
+    .notNull()
+    .default(channelSettingsSchema.parse({ ai: {} }))
+    .$type<ChannelSettings>(),
+  ownerId: text()
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp({ mode: "string", withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+```
+
+`drizzle-zod` then derives Zod schemas from those tables automatically:
+
+```typescript
+// packages/db/src/schema/derived.ts
+export const channelSchema = createSelectSchema(channel).omit({ settings: true });
+export type Channel = z.infer<typeof channelSchema>;
+
+export const messageSchema = createSelectSchema(message);
+export type Message = z.infer<typeof messageSchema>;
+
+export const userSchema = createSelectSchema(user).pick({
+  email: true, name: true, image: true, id: true,
+});
+export type User = z.infer<typeof userSchema>;
+```
+
+The `Channel`, `Message`, and `User` types used everywhere in the codebase originate here.
+
+### API contract layer (`apps/api/src/modules/`)
+
+The oRPC contract is the public interface of the backend. It describes every route's method, path, input schema, output schema, and possible errors — without any implementation:
+
+```typescript
+// apps/api/src/modules/chat/channel/channel.contract.ts
+const createChannel = channelContract
+  .route({
+    method: "POST",
+    description: "Create a new channel",
+    path: "/chat/channel",
+    successStatus: 201,
+  })
+  .errors({ INTERNAL_SERVER_ERROR: {} })
+  .input(
+    z.object({
+      name: z.string().min(1).describe("The name of the channel"),
+      members: z.array(z.string()).min(1).describe("The members of the channel"),
+    })
+  )
+  .output(channelSchema);
+```
+
+The contract root is exported by `@hono-orpc/api/contract` so the frontend can import it:
+
+```typescript
+// apps/api/src/modules/contract.ts
+import chat from "./chat/chat.contract";
+import health from "./health/health.contract";
+import user from "./user/user.contract";
+
+export default { health, chat, user };
+```
+
+### Handler layer (`apps/api/src/modules/`)
+
+Handlers implement the contracts. They receive typed `input` and `context`, call the database, and return a typed value that oRPC validates against the `.output()` schema at runtime:
+
+```typescript
+// apps/api/src/modules/chat/channel/channel.router.ts
+const createChannel = chatRouter.createChannel
+  .use(authMiddleware)
+  .handler(async ({ context, input, errors }) => {
+    const [ch] = await db
+      .insert(channel)
+      .values({ ...input, ownerId: context.user.id })
+      .returning();
+
+    if (!ch) {
+      throw errors.INTERNAL_SERVER_ERROR({ message: "Failed to create channel" });
+    }
+
+    await db.insert(channelParticipant).values([
+      { channelUuid: ch.uuid, userId: context.user.id, role: "owner" },
+      ...input.members.map((userId) => ({ channelUuid: ch.uuid, userId })),
+    ]);
+
+    return ch;
+  });
+```
+
+### Hono server (`apps/api/src/index.ts`)
+
+Hono routes incoming requests to Better-Auth (for `/api/auth/**`) or to the oRPC `OpenAPIHandler` (for `/api/rpc/**`). The `OpenAPIReferencePlugin` generates live API docs at `/api/rpc/reference`:
+
+```typescript
+// apps/api/src/index.ts
+const handler = new OpenAPIHandler(router, {
+  plugins: [
+    new OpenAPIReferencePlugin({
+      schemaConverters: [new ZodToJsonSchemaConverter()],
+      specGenerateOptions: {
+        info: { title: "Hono oRPC Chat", version: "0.0.1" },
+        servers: [{ url: "/api/rpc" }],
+      },
+    }),
+  ],
+});
+
+const app = new Hono()
+  .use("*", serveWebApp)
+  .use(logger())
+  .basePath("/api")
+  .on(["POST", "GET"], "/auth/**", (c) => auth.handler(c.req.raw))
+  .use("/rpc/*", async (c, next) => {
+    const { matched, response } = await handler.handle(c.req.raw, {
+      prefix: "/api/rpc",
+      context: { headers: c.req.raw.headers },
+    });
+    if (matched) return c.newResponse(response.body, response);
+    await next();
+  });
+```
+
+### Frontend client (`apps/web/src/lib/orpc-client.ts`)
+
+The frontend creates a type-safe client from the same contract object and wraps it in TanStack Query utilities:
+
+```typescript
+// apps/web/src/lib/orpc-client.ts
+import contract from "@hono-orpc/api/contract";
+import { createORPCClient } from "@orpc/client";
+import { OpenAPILink } from "@orpc/openapi-client/fetch";
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+
+const link = new OpenAPILink(contract, {
+  url: `${window.location.origin}/api/rpc`,
+  eventIteratorKeepAliveEnabled: true,
+  eventIteratorKeepAliveInterval: 5000,
+});
+
+export const client = createORPCClient(link);
+export const orpc = createTanstackQueryUtils(client);
+```
+
+### React components
+
+Components use the `orpc` utils object to get fully typed query options. The type of `channel` and `messages` below is inferred directly from the oRPC contract output schemas:
+
+```typescript
+const [{ data: channel }, { data: messages }] = useSuspenseQueries({
+  queries: [
+    orpc.chat.channel.getChannel.queryOptions({ input: { uuid } }),
+    orpc.chat.message.getChannelMessages.queryOptions({ input: { uuid } }),
+  ],
+});
+```
+
+## The multiplicative effect
+
+The README describes the architecture as having a **multiplicative effect**: each tool enhances the others rather than working in isolation.
+
+- Write a Drizzle table → get a Zod schema for free via `drizzle-zod`
+- Write an oRPC contract using that Zod schema → get runtime validation and an OpenAPI spec for free
+- Export the contract to the frontend → get a typed API client and TanStack Query hooks for free
+- Use TanStack Router loaders → get prefetched, type-safe data before the component mounts
+
+This compounding effect means the overall developer experience is significantly better than the sum of any individual library.

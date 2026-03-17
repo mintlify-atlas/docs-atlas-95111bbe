@@ -1,0 +1,216 @@
+---
+title: "TanStack Router"
+description: "File-based routing with full TypeScript type safety, auth guards via beforeLoad, route context, and data prefetching with loaders."
+---
+
+The app uses [TanStack Router](https://tanstack.com/router) with its file-based routing plugin. Every file under `src/routes/` becomes a route segment. The `@tanstack/router-plugin/vite` plugin auto-generates the `routeTree.gen.ts` file on every save — you never edit it manually.
+
+## Vite plugin
+
+```typescript apps/web/vite.config.ts
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import viteReact from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    tanstackRouter({ autoCodeSplitting: true }),
+    viteReact(),
+  ],
+});
+```
+
+`autoCodeSplitting: true` tells the plugin to emit a separate chunk for each route component, so users only download the code they need.
+
+## Route directory structure
+
+```
+src/routes/
+├── __root.tsx                        # Root layout, DevTools, Toaster
+├── _auth/
+│   ├── route.tsx                     # Redirect to /chat if authenticated
+│   ├── index.tsx                     # GET / — sign-in page
+│   └── sign-up.tsx                   # GET /sign-up
+└── _protected/
+    ├── route.tsx                     # beforeLoad auth guard
+    ├── _bottom-navigation/
+    │   ├── route.tsx                 # Bottom nav shell layout
+    │   ├── chat.tsx                  # GET /chat — channel list
+    │   └── profile.tsx               # GET /profile
+    └── chat.$uuid/
+        ├── index.tsx                 # GET /chat/$uuid — chat room
+        └── details.tsx               # GET /chat/$uuid/details
+```
+
+### Route groups
+
+The underscore-prefixed directories (`_auth`, `_protected`, `_bottom-navigation`) are **route groups** — they contribute a layout or a guard without adding a path segment to the URL.
+
+| Group | URL prefix | Purpose |
+|---|---|---|
+| `_auth` | `/` | Unauthenticated pages; redirects away if already signed in |
+| `_protected` | `/` | All authenticated pages; redirects to `/` if not signed in |
+| `_protected/_bottom-navigation` | `/chat`, `/profile` | Adds the bottom navigation bar |
+
+### Dynamic routes
+
+`chat.$uuid/` uses the `$` prefix to mark `uuid` as a dynamic segment. TanStack Router types the `params` object automatically:
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/index.tsx
+export const Route = createFileRoute("/_protected/chat/$uuid/")({
+  loader: async ({ context: { queryClient }, params }) => {
+    await Promise.all([
+      queryClient.ensureQueryData(
+        orpc.chat.channel.getChannel.queryOptions({
+          input: { uuid: params.uuid },
+        })
+      ),
+      queryClient.ensureQueryData(
+        orpc.chat.message.getChannelMessages.queryOptions({
+          input: { uuid: params.uuid },
+        })
+      ),
+    ]);
+  },
+  component: RouteComponent,
+});
+```
+
+Inside the component, `Route.useParams()` returns `{ uuid: string }` with full type inference.
+
+## Route context
+
+The root route defines a `MyRouterContext` type that is threaded through every route in the tree:
+
+```tsx apps/web/src/routes/__root.tsx
+import type { QueryClient } from "@tanstack/react-query";
+import { createRootRouteWithContext } from "@tanstack/react-router";
+import type { authClient } from "@/lib/auth";
+
+type MyRouterContext = {
+  queryClient: QueryClient;
+  auth: ReturnType<typeof authClient.useSession>;
+};
+
+export const Route = createRootRouteWithContext<MyRouterContext>()({
+  component: () => (
+    <>
+      <div className="h-screen">
+        <Outlet />
+      </div>
+      <Toaster />
+      {import.meta.env.DEV && (
+        <TanStackDevtools
+          config={{ position: "bottom-left" }}
+          plugins={[
+            { name: "Tanstack Router", render: <TanStackRouterDevtoolsPanel /> },
+            TanStackQueryDevtools,
+          ]}
+        />
+      )}
+    </>
+  ),
+});
+```
+
+The context is populated in `main.tsx` and provided to the router:
+
+```tsx apps/web/src/main.tsx
+const router = createRouter({
+  routeTree,
+  context: {
+    ...TanStackQueryProviderContext, // { queryClient }
+    auth: undefined!,               // replaced per-render by RouterProviderWithAuth
+  },
+});
+
+function RouterProviderWithAuth() {
+  const auth = authClient.useSession();
+  // ...
+  return <RouterProvider context={{ auth }} router={router} />;
+}
+```
+
+## Authentication guard with `beforeLoad`
+
+The `_protected` route uses `beforeLoad` to check for an active session before any child route renders:
+
+```tsx apps/web/src/routes/_protected/route.tsx
+import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+
+export const Route = createFileRoute("/_protected")({
+  beforeLoad: ({ context: { auth } }) => {
+    if (!auth.data) {
+      throw redirect({ to: "/" });
+    }
+  },
+  component: Outlet,
+});
+```
+
+If `auth.data` is `null` (no active session), `redirect` throws and TanStack Router navigates to `/` before any child route loader or component runs.
+
+The inverse guard lives in `_auth/route.tsx` — it redirects authenticated users away from the sign-in and sign-up pages:
+
+```tsx apps/web/src/routes/_auth/route.tsx
+export const Route = createFileRoute("/_auth")({
+  beforeLoad: ({ context: { auth } }) => {
+    if (auth.data) {
+      throw redirect({ to: "/chat" });
+    }
+  },
+  component: RouteComponent,
+});
+```
+
+## Route loaders for data prefetching
+
+Route loaders run before the component renders and use `queryClient.ensureQueryData` to warm the cache. Because the `queryClient` is available in the route context, loaders can call oRPC query options directly:
+
+```tsx apps/web/src/routes/_protected/_bottom-navigation/chat.tsx
+export const Route = createFileRoute("/_protected/_bottom-navigation/chat")({
+  loader: ({ context: { queryClient } }) =>
+    queryClient.ensureQueryData(orpc.chat.channel.getChannels.queryOptions()),
+  component: RouteComponent,
+});
+```
+
+When the component mounts and calls `useSuspenseQuery` with the same query options, the data is already in cache — no waterfall, no loading spinner.
+
+<Tip>
+  `defaultPreloadStaleTime: 0` is set on the router in `main.tsx`, which means preloaded data is always considered fresh and is never re-fetched on hover alone.
+</Tip>
+
+## Bottom navigation layout
+
+The `_bottom-navigation` group wraps the `/chat` and `/profile` pages with a shared shell that includes a sticky header and a bottom tab bar:
+
+```tsx apps/web/src/routes/_protected/_bottom-navigation/route.tsx
+export const Route = createFileRoute("/_protected/_bottom-navigation")({
+  component: RouteComponent,
+});
+
+function RouteComponent() {
+  const { pathname } = useLocation();
+
+  return (
+    <div className="grid h-screen grid-rows-[1fr_auto] overflow-hidden">
+      <div className="overflow-y-auto">
+        <header className="sticky top-0 z-10 flex h-16 items-center justify-between ...">
+          <h1>{pathname === "/chat" ? "Chat" : "Profile"}</h1>
+          {pathname === "/chat" && <NewChannel />}
+        </header>
+        <Outlet />
+      </div>
+      <footer className="flex items-center justify-center gap-10 p-4">
+        <Button asChild>
+          <Link to="/chat">Chat</Link>
+        </Button>
+        <Button asChild>
+          <Link to="/profile">Profile</Link>
+        </Button>
+      </footer>
+    </div>
+  );
+}
+```

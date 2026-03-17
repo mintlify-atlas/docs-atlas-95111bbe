@@ -1,0 +1,132 @@
+---
+title: "Auth Providers"
+description: "How to configure Google OAuth and email/password authentication."
+---
+
+The project ships with two authentication providers configured in `apps/api/src/lib/auth.ts`: Google OAuth for social login and the built-in email/password provider.
+
+## Email and password
+
+Email/password authentication is enabled with a single option:
+
+```typescript apps/api/src/lib/auth.ts
+export const auth = betterAuth({
+  // ...
+  emailAndPassword: {
+    enabled: true,
+  },
+});
+```
+
+Better-Auth automatically exposes two endpoints:
+
+<CardGroup cols={2}>
+  <Card title="Sign up" icon="user-plus">
+    **POST** `/api/auth/sign-up/email`
+
+    ```json
+    {
+      "name": "Alice",
+      "email": "alice@example.com",
+      "password": "..."
+    }
+    ```
+  </Card>
+  <Card title="Sign in" icon="arrow-right-to-bracket">
+    **POST** `/api/auth/sign-in/email`
+
+    ```json
+    {
+      "email": "alice@example.com",
+      "password": "..."
+    }
+    ```
+  </Card>
+</CardGroup>
+
+On success, Better-Auth sets a session cookie that is automatically sent with subsequent requests. The `authMiddleware` reads this cookie via `auth.api.getSession({ headers })` to authenticate oRPC calls.
+
+## Google OAuth
+
+### Configuration
+
+```typescript apps/api/src/lib/auth.ts
+export const auth = betterAuth({
+  // ...
+  socialProviders: {
+    google: {
+      prompt: "select_account",
+      clientId: process.env.GOOGLE_CLIENT_ID as string,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
+    },
+  },
+});
+```
+
+`prompt: "select_account"` forces the Google account picker to appear on every sign-in, which is useful in development when you have multiple Google accounts.
+
+### Required environment variables
+
+```bash
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-client-secret
+```
+
+### Setting up Google OAuth credentials
+
+<Steps>
+  <Step title="Create a project in Google Cloud Console">
+    Go to [console.cloud.google.com](https://console.cloud.google.com) and create or select a project.
+  </Step>
+
+  <Step title="Enable the Google OAuth API">
+    Navigate to **APIs & Services > Library** and enable the **Google+ API** or **Google Identity** service.
+  </Step>
+
+  <Step title="Create OAuth 2.0 credentials">
+    Go to **APIs & Services > Credentials > Create Credentials > OAuth 2.0 Client ID**.
+
+    Set the application type to **Web application**.
+  </Step>
+
+  <Step title="Add the redirect URI">
+    In the **Authorized redirect URIs** field, add:
+
+    ```
+    http://localhost:3000/api/auth/callback/google
+    ```
+
+    Replace `localhost:3000` with your production URL when deploying.
+  </Step>
+
+  <Step title="Copy the credentials">
+    Copy the **Client ID** and **Client Secret** into your `.env` file:
+
+    ```bash
+    GOOGLE_CLIENT_ID=...
+    GOOGLE_CLIENT_SECRET=...
+    ```
+  </Step>
+</Steps>
+
+### OAuth flow
+
+The Google sign-in flow works as follows:
+
+1. The client calls `POST /api/auth/sign-in/social` with `{ provider: "google" }`
+2. Better-Auth returns a redirect URL to Google's authorization endpoint
+3. The user authenticates with Google and approves access
+4. Google redirects the browser to `GET /api/auth/callback/google` with an authorization code
+5. Better-Auth exchanges the code for tokens, creates or retrieves the user record, and sets a session cookie
+6. The user is redirected back to the application
+
+## Session management
+
+All providers create the same session type. After sign-in, Better-Auth sets an HTTP-only cookie. On subsequent API requests the `authMiddleware` extracts the session from that cookie:
+
+```typescript
+const session = await auth.api.getSession({ headers: context.headers });
+// session.user → { id, name, email, image, ... }
+```
+
+To sign out, call `POST /api/auth/sign-out`. Better-Auth will invalidate the session record in the database and clear the cookie.

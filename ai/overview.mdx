@@ -1,0 +1,118 @@
+---
+title: "AI Integration Overview"
+description: "How the Vercel AI SDK and OpenRouter power the ChatAI assistant inside Hono oRPC Chat channels."
+---
+
+Hono oRPC Chat includes a built-in AI assistant called **ChatAI**. When a user mentions `@ai` in a message, the server generates a response using a large language model via [OpenRouter](https://openrouter.ai) and the [Vercel AI SDK](https://sdk.vercel.ai), then saves that response as a regular message from the `ChatAI` user.
+
+All AI logic lives in the `@hono-orpc/ai` package (`packages/ai/`).
+
+## The `@ai` trigger
+
+AI responses are opt-in and per-channel. When a message is sent, the `sendMessageToChannel` handler checks two conditions before invoking the AI:
+
+1. The message content contains the string `@ai`.
+2. The channel's AI settings have `enabled: true`.
+
+If both conditions are met, `generateAIResponse` is called and the result is saved to the channel as a message from the `ChatAI` user.
+
+```typescript apps/api/src/modules/chat/message/message.router.ts
+if (input.content.includes("@ai")) {
+  const ch = await db.query.channel.findFirst({
+    where: eq(channel.uuid, input.uuid),
+  });
+
+  if (!ch.settings.ai.enabled) {
+    return msg;
+  }
+
+  const aiResponse = await generateAIResponse(input.uuid, ch.settings.ai);
+
+  await saveAndPublishMessage({
+    channelUuid: input.uuid,
+    content: aiResponse,
+    sender: CHAT_AI_USER,
+  });
+}
+```
+
+## The ChatAI user
+
+AI responses are stored in the database as messages from a special seeded user:
+
+```typescript apps/api/src/lib/seed.ts
+export const CHAT_AI_USER: User = {
+  id: "ai",
+  email: "chatai@hono-orpc.com",
+  name: "ChatAI",
+  image: null,
+};
+```
+
+The `seedChatAIUser()` function runs at server startup and uses `onConflictDoUpdate` so repeated restarts are safe.
+
+## The `generateResponse` function
+
+The core of the AI package is `generateResponse`, exported from `packages/ai/src/index.ts`:
+
+```typescript packages/ai/src/index.ts
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { generateText, type ModelMessage, stepCountIs } from "ai";
+import * as tools from "./tools";
+import { availableModelsInfo, type OpenRouterModel } from "./types";
+import { SYSTEM_PROMPT } from "./utils";
+
+const openRouter = createOpenRouter({
+  apiKey: process.env.OPENROUTER_API_KEY,
+});
+
+export function generateResponse({
+  messages,
+  model = "openai/gpt-oss-120b:free",
+}: {
+  messages: ModelMessage[];
+  model?: OpenRouterModel;
+}) {
+  const modelInfo = availableModelsInfo[model];
+
+  return generateText({
+    model: openRouter(model),
+    system: SYSTEM_PROMPT,
+    stopWhen: stepCountIs(10),
+    ...(modelInfo.tools && { tools }),
+    messages,
+  });
+}
+```
+
+The function accepts a list of `ModelMessage` objects and an optional model identifier. It looks up whether the selected model supports tool calling and conditionally enables all tools in one spread.
+
+<Note>
+  Tools are only passed when `availableModelsInfo[model].tools` is `true`. Models that do not support tool calling receive no `tools` property at all, avoiding API errors.
+</Note>
+
+## Package structure
+
+The `@hono-orpc/ai` package exposes two entry points:
+
+| Export | Path | Contents |
+|---|---|---|
+| `.` | `src/index.ts` | `generateResponse` function |
+| `./types` | `src/types.ts` | `availableModels`, `availableModelsInfo`, `OpenRouterModel` type |
+
+## Explore further
+
+<CardGroup cols={2}>
+  <Card title="AI Models" href="/ai/models" icon="microchip">
+    Available OpenRouter models and which support tool calling.
+  </Card>
+  <Card title="AI Tools" href="/ai/tools" icon="wrench">
+    The weather, calculator, and datetime tools available to capable models.
+  </Card>
+  <Card title="Channel AI Settings" href="/ai/channel-settings" icon="sliders">
+    Per-channel configuration: enabling AI, choosing a model, and setting context length.
+  </Card>
+  <Card title="Response Generation" href="/ai/response-generation" icon="bolt">
+    The full flow from `@ai` mention to saved response.
+  </Card>
+</CardGroup>

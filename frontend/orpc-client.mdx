@@ -1,0 +1,154 @@
+---
+title: "oRPC Client"
+description: "How the frontend creates a fully type-safe HTTP client from the shared contract and bridges it into TanStack Query."
+---
+
+The oRPC client is the single file that connects the React frontend to the Hono backend. It lives in `apps/web/src/lib/orpc-client.ts` and exports two objects used everywhere in the app: `client` for raw calls and `orpc` for TanStack Query integration.
+
+## Client setup
+
+```typescript apps/web/src/lib/orpc-client.ts
+import contract from "@hono-orpc/api/contract";
+import { createORPCClient } from "@orpc/client";
+import type { ContractRouterClient } from "@orpc/contract";
+import type { JsonifiedClient } from "@orpc/openapi-client";
+import { OpenAPILink } from "@orpc/openapi-client/fetch";
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+
+const link = new OpenAPILink(contract, {
+  url: `${window.location.origin}/api/rpc`,
+  eventIteratorKeepAliveEnabled: true,
+  eventIteratorKeepAliveInterval: 5000,
+  eventIteratorKeepAliveComment: "",
+});
+
+export const client: JsonifiedClient<ContractRouterClient<typeof contract>> =
+  createORPCClient(link);
+
+export const orpc = createTanstackQueryUtils(client);
+```
+
+### What each piece does
+
+<Steps>
+  <Step title="Import the shared contract">
+    `contract` from `@hono-orpc/api/contract` is the same object the Hono server uses to register its router. It carries every procedure's input schema, output schema, and HTTP method — no duplication between client and server.
+  </Step>
+  <Step title="Create an OpenAPILink">
+    `OpenAPILink` translates oRPC procedure calls into standard HTTP requests against the OpenAPI-compatible endpoint at `/api/rpc`. The keep-alive options maintain long-lived SSE connections for streaming procedures.
+  </Step>
+  <Step title="Create the typed client">
+    `createORPCClient(link)` returns a proxy object typed as `JsonifiedClient<ContractRouterClient<typeof contract>>`. Calling any procedure on it returns a typed Promise (or async iterator for streaming).
+  </Step>
+  <Step title="Create TanStack Query utils">
+    `createTanstackQueryUtils(client)` wraps every procedure with helpers that generate TanStack Query-compatible options objects. This is the `orpc` export used throughout the app.
+  </Step>
+</Steps>
+
+## The `orpc` object
+
+The `orpc` object mirrors the contract's namespace tree. Each leaf procedure exposes three helpers:
+
+| Helper | Returns | Use |
+|---|---|---|
+| `.queryOptions(opts?)` | `UseQueryOptions` | Pass to `useQuery`, `useSuspenseQuery`, or `ensureQueryData` |
+| `.mutationOptions(opts?)` | `UseMutationOptions` | Pass to `useMutation` |
+| `.queryKey(opts?)` | `QueryKey` | Pass to `invalidateQueries`, `removeQueries`, or `setQueryData` |
+
+## Query options pattern
+
+Fetch a list of channels with `useSuspenseQuery`:
+
+```tsx apps/web/src/routes/_protected/_bottom-navigation/chat.tsx
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { orpc } from "@/lib/orpc-client";
+
+const { data } = useSuspenseQuery(
+  orpc.chat.channel.getChannels.queryOptions()
+);
+```
+
+Fetch a single channel by UUID:
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/index.tsx
+const [{ data: channel }, { data: messages }] = useSuspenseQueries({
+  queries: [
+    orpc.chat.channel.getChannel.queryOptions({ input: { uuid } }),
+    orpc.chat.message.getChannelMessages.queryOptions({ input: { uuid } }),
+  ],
+});
+```
+
+## Mutation options pattern
+
+Create a channel and invalidate the channel list on success:
+
+```tsx apps/web/src/components/new-channel.tsx
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { orpc } from "@/lib/orpc-client";
+
+const queryClient = useQueryClient();
+
+const { mutateAsync: createChannel, isPending } = useMutation(
+  orpc.chat.channel.createChannel.mutationOptions({
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: orpc.chat.channel.getChannels.queryKey(),
+      });
+    },
+  })
+);
+```
+
+Send a message to a channel:
+
+```tsx apps/web/src/components/message-input.tsx
+const { mutateAsync: sendMessage, isPending } = useMutation(
+  orpc.chat.message.sendMessageToChannel.mutationOptions({
+    onMutate: () => {
+      form.reset();
+    },
+    onSuccess: () => {
+      form.reset();
+    },
+  })
+);
+```
+
+## Query key pattern
+
+Query keys are used for targeted cache operations. The `orpc` helper generates the exact same key that `queryOptions` uses internally, so they always stay in sync:
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/details.tsx
+// Invalidate the channel list (triggers a refetch)
+queryClient.invalidateQueries({
+  queryKey: orpc.chat.channel.getChannels.queryKey(),
+});
+
+// Remove a specific channel from the cache entirely
+queryClient.removeQueries({
+  queryKey: orpc.chat.channel.getChannel.queryKey({ input: { uuid } }),
+});
+
+// Reference the streaming query key (used with experimental_streamedQuery)
+orpc.chat.message.streamChannelMessages.queryKey({ input: { uuid } });
+```
+
+## Keep-alive for SSE
+
+The `OpenAPILink` is configured with keep-alive settings for streaming procedures:
+
+```typescript
+const link = new OpenAPILink(contract, {
+  url: `${window.location.origin}/api/rpc`,
+  eventIteratorKeepAliveEnabled: true,
+  eventIteratorKeepAliveInterval: 5000, // ping every 5 seconds
+  eventIteratorKeepAliveComment: "",
+});
+```
+
+These options instruct the client to send periodic keep-alive pings over the SSE connection so the server knows the client is still connected, and intermediary proxies do not close the connection due to inactivity.
+
+<Note>
+  `client` (the raw oRPC client) is also exported and used directly in the streaming query function, where you need the raw async iterator rather than a query options object. See the [Real-Time Streaming](/frontend/streaming-queries) page for details.
+</Note>

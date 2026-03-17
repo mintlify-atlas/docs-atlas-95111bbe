@@ -1,0 +1,115 @@
+---
+title: "Event Publisher"
+description: "How the oRPC EventPublisher class coordinates real-time message delivery between the send handler and the streaming handler."
+---
+
+The `EventPublisher` from `@orpc/server` is an in-process pub/sub primitive. It connects the `sendMessageToChannel` handler (which produces messages) to the `streamChannelMessages` handler (which consumes them) without any external message broker.
+
+## The publisher instance
+
+A single publisher is created once in the module scope of `message.router.ts` and shared by all handlers in that file:
+
+```typescript apps/api/src/modules/chat/message/message.router.ts
+import type { Message, User } from "@hono-orpc/db/schema";
+import { EventPublisher, implement } from "@orpc/server";
+
+const publisher = new EventPublisher<
+  Record<string, Message & { sender: User | null }>
+>();
+```
+
+The type parameter `Record<string, Message & { sender: User | null }>` defines the publisher's topic map:
+- **Key** — a `string` (the `channelUuid`), used to route events to the right subscribers
+- **Value** — `Message & { sender: User | null }`, the payload type for every event
+
+## Publishing events
+
+`publisher.publish(key, payload)` sends a payload to all current subscribers for that key:
+
+```typescript
+publisher.publish(channelUuid, {
+  ...msg,
+  sender,
+});
+```
+
+This call is made inside `saveAndPublishMessage`, a helper that writes to the database and then immediately publishes:
+
+```typescript apps/api/src/modules/chat/message/message.router.ts
+const saveAndPublishMessage = async ({
+  channelUuid,
+  content,
+  sender,
+}: {
+  channelUuid: string;
+  content: string;
+  sender: User;
+}) => {
+  const [msg] = await db
+    .insert(message)
+    .values({
+      channelUuid,
+      content,
+      senderId: sender.id,
+    })
+    .returning();
+
+  if (!msg) {
+    console.error(
+      `[saveAndPublishMessage] Failed to save message: ${JSON.stringify({ channelUuid, content, sender })}`
+    );
+    return null;
+  }
+
+  publisher.publish(channelUuid, {
+    ...msg,
+    sender,
+  });
+
+  return msg;
+};
+```
+
+The helper is used by both the `sendMessageToChannel` handler (for user messages) and the AI response path (for bot messages from `CHAT_AI_USER`).
+
+## Subscribing to events
+
+`publisher.subscribe(key, options)` returns an async iterable. The streaming handler consumes it with `for await`:
+
+```typescript apps/api/src/modules/chat/message/message.router.ts
+const streamChannelMessages = messageRouter.streamChannelMessages
+  .use(authMiddleware)
+  .use(userInChannelMiddleware)
+  .handler(async function* ({ input, signal }) {
+    for await (const payload of publisher.subscribe(input.uuid, {
+      signal,
+    })) {
+      yield payload;
+    }
+  });
+```
+
+- Each call to `publisher.subscribe(input.uuid, { signal })` registers a new subscriber for that `channelUuid`.
+- When the `AbortSignal` fires (client disconnect), the subscription is automatically removed.
+- Multiple clients can subscribe to the same channel simultaneously — `EventPublisher` fans out to all of them.
+
+## Message flow
+
+```
+Client A (send)                    Server                    Client B (stream)
+    │                                 │                              │
+    │── POST /chat/channel/{}/message ─►                              │
+    │                         saveAndPublishMessage()                 │
+    │                         db.insert(message)                      │
+    │                         publisher.publish(uuid, msg)            │
+    │                                 │──── yield msg ────────────────►
+    │◄─ 200 { msg }                   │                              │
+```
+
+## Why in-process?
+
+Using an in-process publisher is simple and works well for single-instance deployments. For multi-instance deployments you would replace `EventPublisher` with a distributed pub/sub system (e.g. Redis Pub/Sub or a cloud message queue) and have each instance subscribe to the same external channel.
+
+<Note>
+The `EventPublisher` holds subscribers in memory. Restarting the server drops all active SSE connections and subscribers must reconnect. The frontend oRPC client handles reconnection automatically via the `EventSource` API.
+</Note>

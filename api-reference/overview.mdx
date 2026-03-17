@@ -1,0 +1,55 @@
+---
+title: "API Reference"
+description: "Complete reference for the Hono oRPC Chat API endpoints"
+---
+
+The Hono oRPC Chat API exposes all endpoints under the base path `/api/rpc/`. Authentication is handled separately at `/api/auth/**` via Better-Auth.
+
+## Base URL
+
+```
+/api/rpc
+```
+
+## Authentication
+
+All `/api/rpc/*` endpoints require an active session. Sessions are established through the Better-Auth endpoints at `/api/auth/**` and are maintained via a session cookie. Requests without a valid session cookie receive an `UNAUTHORIZED` error.
+
+<Note>
+  The auth endpoints (`/api/auth/**`) use their own cookie-based session mechanism managed by Better-Auth. You must sign in before calling any oRPC endpoint.
+</Note>
+
+## OpenAPI specification
+
+oRPC automatically generates an OpenAPI 3.x specification from the contract definitions. The interactive reference UI is available at:
+
+```
+/api/rpc/reference
+```
+
+The raw JSON spec is served at `/api/rpc/spec.json`. Both are generated at runtime by `OpenAPIReferencePlugin` using `ZodToJsonSchemaConverter` — no separate spec file is maintained by hand.
+
+## Endpoint groups
+
+| Group | Base path | Description |
+|-------|-----------|-------------|
+| [Health](/api-reference/health) | `/api/rpc/health` | Server liveness check |
+| [Auth](/api-reference/auth) | `/api/auth` | Sign-up, sign-in, OAuth, session management |
+| [Channels](/api-reference/channels) | `/api/rpc/chat/channel` | Create and manage chat channels |
+| [Messages](/api-reference/messages) | `/api/rpc/chat/channel/{uuid}/message` | Send, retrieve, and stream messages |
+| [Users](/api-reference/users) | `/api/rpc/user` | Search for users |
+
+## Error codes
+
+oRPC maps errors to standard HTTP status codes. The following error codes appear across endpoints:
+
+| Code | HTTP status | Meaning |
+|------|-------------|----------|
+| `UNAUTHORIZED` | 401 | No valid session cookie |
+| `FORBIDDEN` | 403 | Session valid but action not permitted |
+| `NOT_FOUND` | 404 | Resource does not exist |
+| `INTERNAL_SERVER_ERROR` | 500 | Unexpected server error |
+
+## How oRPC generates OpenAPI docs
+
+Each procedure is defined using `oc.route()` with an explicit `method`, `path`, `description`, and `tags`. Input and output shapes are Zod schemas. At startup, `OpenAPIHandler` wraps the router and `OpenAPIReferencePlugin` converts all Zod schemas to JSON Schema, producing a fully typed OpenAPI document — no decorators or separate YAML files required.

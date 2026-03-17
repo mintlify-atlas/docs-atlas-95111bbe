@@ -1,0 +1,141 @@
+---
+title: "AI Models"
+description: "The OpenRouter provider setup, available models, and which models support tool calling."
+---
+
+Hono oRPC Chat routes all model inference through [OpenRouter](https://openrouter.ai) using the official `@openrouter/ai-sdk-provider` adapter for the Vercel AI SDK.
+
+## OpenRouter provider setup
+
+The provider is initialised once at module load time in `packages/ai/src/index.ts`:
+
+```typescript packages/ai/src/index.ts
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+
+const openRouter = createOpenRouter({
+  apiKey: process.env.OPENROUTER_API_KEY,
+});
+```
+
+The resulting `openRouter` callable is passed an `OpenRouterModel` string to produce a language model instance for the Vercel AI SDK's `generateText`.
+
+<Warning>
+  You must set the `OPENROUTER_API_KEY` environment variable in your API server. Without it, all AI requests will fail with an authentication error from OpenRouter.
+</Warning>
+
+## Available models
+
+All valid model identifiers are defined as a `const` tuple in `packages/ai/src/types.ts`:
+
+```typescript packages/ai/src/types.ts
+export const availableModels = [
+  "openai/gpt-oss-20b:free",
+  "openai/gpt-oss-120b:free",
+  "x-ai/grok-4-fast:free",
+  "nvidia/nemotron-nano-9b-v2:free",
+  "moonshotai/kimi-k2:free",
+] as const;
+
+export type OpenRouterModel = (typeof availableModels)[number];
+```
+
+Using `as const` means TypeScript narrows the type to the exact string literals, so any invalid model string is a compile-time error.
+
+<CardGroup cols={2}>
+  <Card title="OpenAI GPT-OSS 20B" icon="microchip">
+    `openai/gpt-oss-20b:free` — Lightweight model, no tool calling.
+  </Card>
+  <Card title="OpenAI GPT-OSS 120B" icon="microchip">
+    `openai/gpt-oss-120b:free` — Larger model, no tool calling. **Default.**
+  </Card>
+  <Card title="Grok 4 Fast" icon="bolt">
+    `x-ai/grok-4-fast:free` — Fast model with full tool calling support.
+  </Card>
+  <Card title="Nemotron Nano 9B v2" icon="microchip">
+    `nvidia/nemotron-nano-9b-v2:free` — Compact NVIDIA model with tool calling support.
+  </Card>
+  <Card title="Kimi K2" icon="sparkles">
+    `moonshotai/kimi-k2:free` — Moonshot AI model with tool calling support.
+  </Card>
+</CardGroup>
+
+## Model metadata and tool support
+
+Each model has a corresponding entry in `availableModelsInfo` that records its display name and whether it supports tool calling:
+
+```typescript packages/ai/src/types.ts
+export type OpenRouterModelInfo = {
+  tools: boolean;
+  name: string;
+};
+
+export const availableModelsInfo: Record<OpenRouterModel, OpenRouterModelInfo> =
+  {
+    "openai/gpt-oss-20b:free": {
+      tools: false,
+      name: "OpenAI GPT-OSS 20B",
+    },
+    "openai/gpt-oss-120b:free": {
+      tools: false,
+      name: "OpenAI GPT-OSS 120B",
+    },
+    "x-ai/grok-4-fast:free": {
+      tools: true,
+      name: "Grok 4 Fast",
+    },
+    "nvidia/nemotron-nano-9b-v2:free": {
+      tools: true,
+      name: "Nemotron Nano 9B v2",
+    },
+    "moonshotai/kimi-k2:free": {
+      tools: true,
+      name: "Kimi K2",
+    },
+  };
+```
+
+| Model | ID | Tool calling |
+|---|---|---|
+| OpenAI GPT-OSS 20B | `openai/gpt-oss-20b:free` | No |
+| OpenAI GPT-OSS 120B | `openai/gpt-oss-120b:free` | No |
+| Grok 4 Fast | `x-ai/grok-4-fast:free` | **Yes** |
+| Nemotron Nano 9B v2 | `nvidia/nemotron-nano-9b-v2:free` | **Yes** |
+| Kimi K2 | `moonshotai/kimi-k2:free` | **Yes** |
+
+## Conditional tool injection
+
+`generateResponse` reads the `tools` flag and spreads the tools object only when the flag is `true`:
+
+```typescript packages/ai/src/index.ts
+const modelInfo = availableModelsInfo[model];
+
+return generateText({
+  model: openRouter(model),
+  system: SYSTEM_PROMPT,
+  stopWhen: stepCountIs(10),
+  ...(modelInfo.tools && { tools }),
+  messages,
+});
+```
+
+When `modelInfo.tools` is `false`, the spread evaluates to `false`, which JavaScript silently ignores, so no `tools` key is added to the options object.
+
+## Multi-step execution cap
+
+Every call to `generateText` uses the `stopWhen: stepCountIs(10)` guard imported from the Vercel AI SDK:
+
+```typescript
+import { generateText, stepCountIs } from "ai";
+
+return generateText({
+  // ...
+  stopWhen: stepCountIs(10),
+  // ...
+});
+```
+
+This limits the model to a maximum of 10 agentic steps per response. Each tool call-and-return counts as one step, so the model can chain up to 10 tool calls before the SDK forces a final text reply.
+
+<Tip>
+  The default model is `openai/gpt-oss-120b:free`. You can change it per channel via the **Channel AI Settings** page. Only channel owners can modify settings.
+</Tip>

@@ -1,0 +1,240 @@
+---
+title: "AI Tools"
+description: "The built-in tools available to capable models: weather, calculator, and datetime utilities."
+---
+
+Tools extend the AI with the ability to fetch real-world data or perform calculations before composing a final reply. They are defined using the `tool()` helper from the Vercel AI SDK and validated with Zod schemas.
+
+All tools are exported from `packages/ai/src/tools/` and re-exported through `packages/ai/src/tools/index.ts`:
+
+```typescript packages/ai/src/tools/index.ts
+export * from "./calculator";
+export * from "./datetime";
+export * from "./weather";
+```
+
+They are then imported as a namespace in `packages/ai/src/index.ts` and injected into `generateText` when the selected model supports tool calling:
+
+```typescript packages/ai/src/index.ts
+import * as tools from "./tools";
+
+// ...
+
+...(modelInfo.tools && { tools }),
+```
+
+<Note>
+  Tools are only active for models where `availableModelsInfo[model].tools === true`. See [AI Models](/ai/models) for the full list.
+</Note>
+
+## Tool structure
+
+Each tool is created with three fields:
+
+| Field | Type | Purpose |
+|---|---|---|
+| `description` | `string` | Tells the model what the tool does and when to use it |
+| `inputSchema` | `ZodObject` | Validates and types the arguments the model must provide |
+| `execute` | `async function` | Runs the actual logic and returns the result |
+
+## Weather tools
+
+Three coordinated tools handle weather queries, defined in `packages/ai/src/tools/weather.ts`. They require an `OPENWEATHERMAP_API_KEY` environment variable.
+
+### `getGeocodeLocation`
+
+Converts a city name into geographic coordinates. This is typically the first step in a weather query.
+
+```typescript packages/ai/src/tools/weather.ts
+export const getGeocodeLocation = tool({
+  description: "Get geocode location for a city.",
+  inputSchema: z.object({
+    location: z.string().describe('City name (e.g., "London", "New York, US")'),
+  }),
+  execute: async ({ location }) => {
+    const response = await fetch(
+      `${GEO_API_URL}/direct?q=${encodeURIComponent(location)}&limit=1&appid=${API_KEY}`
+    );
+    const data = await response.json();
+
+    return data[0];
+  },
+});
+```
+
+### `getCurrentWeather`
+
+Fetches current conditions for a latitude/longitude pair. It returns temperature (°C), description, humidity (%), and wind speed (km/h).
+
+```typescript packages/ai/src/tools/weather.ts
+export const getCurrentWeather = tool({
+  description: "Get current weather information for a city.",
+  inputSchema: z.object({
+    lat: z.number(),
+    lon: z.number(),
+  }),
+  execute: async ({ lat, lon }) => {
+    const response = await fetch(
+      `${API_BASE_URL}/weather?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric`
+    );
+    const data = await response.json();
+
+    return {
+      temperature: Math.round(data.main.temp),
+      description: data.weather[0].description,
+      humidity: data.main.humidity,
+      windSpeed: Math.round(data.wind.speed * 3.6),
+    };
+  },
+});
+```
+
+### `getWeatherForecast`
+
+Fetches a multi-day forecast (up to 5 days, defaulting to 3). Each entry in the returned array includes a human-readable datetime string, temperature, description, humidity, and wind speed.
+
+```typescript packages/ai/src/tools/weather.ts
+export const getWeatherForecast = tool({
+  description: "Get weather forecast for a city.",
+  inputSchema: z.object({
+    lat: z.number(),
+    lon: z.number(),
+    days: z
+      .number()
+      .optional()
+      .default(3)
+      .describe("Number of forecast days (1-5, default: 3)"),
+  }),
+  execute: async ({ lat, lon, days = 3 }) => {
+    const response = await fetch(
+      `${API_BASE_URL}/forecast?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric`
+    );
+    const data = await response.json();
+
+    const maxTimestamp = Date.now() + days * 24 * 60 * 60 * 1000;
+    const forecast = data.list
+      .filter((item: any) => item.dt * 1000 <= maxTimestamp)
+      .map((item: any) => ({
+        datetime: format(new Date(item.dt * 1000), "EEE MMM d, h:mm a"),
+        temperature: Math.round(item.main.temp),
+        description: item.weather[0].description,
+        humidity: item.main.humidity,
+        windSpeed: Math.round(item.wind.speed * 3.6),
+      }));
+
+    return { forecast };
+  },
+});
+```
+
+<Tip>
+  A typical weather query chains all three tools: the model calls `getGeocodeLocation` with a city name, passes the returned `lat`/`lon` to `getCurrentWeather` or `getWeatherForecast`, then summarises the result in a final text reply.
+</Tip>
+
+## Calculator tool
+
+Defined in `packages/ai/src/tools/calculator.ts`. Performs basic arithmetic and exponentiation synchronously.
+
+```typescript packages/ai/src/tools/calculator.ts
+import { tool } from "ai";
+import { z } from "zod/v4";
+
+export const calculator = tool({
+  description: "A calculator tool",
+  inputSchema: z.object({
+    a: z.number(),
+    b: z.number(),
+    operation: z.enum(["add", "subtract", "multiply", "divide", "power"]),
+  }),
+  execute: ({ a, b, operation }) => {
+    switch (operation) {
+      case "add":      return a + b;
+      case "subtract": return a - b;
+      case "multiply": return a * b;
+      case "divide":   return a / b;
+      case "power":    return a ** b;
+      default:         throw new Error("Invalid operation");
+    }
+  },
+});
+```
+
+## Datetime tools
+
+Defined in `packages/ai/src/tools/datetime.ts`. These tools provide temporal context that the model lacks from its training data, and are especially useful alongside `getWeatherForecast`.
+
+### `getCurrentDateTime`
+
+Returns the current date, time, and day of week — formatted with `date-fns`.
+
+```typescript packages/ai/src/tools/datetime.ts
+export const getCurrentDateTime = tool({
+  description:
+    "Get current date and time information. Useful for providing context when discussing forecasts.",
+  inputSchema: z.object({}),
+  execute: () => {
+    const now = new Date();
+    return {
+      date: format(now, "EEEE, MMMM do, yyyy"),
+      time: format(now, "h:mm a"),
+      dayOfWeek: format(now, "EEEE"),
+    };
+  },
+});
+```
+
+### `getRelativeDate`
+
+Converts a day offset (e.g. `1` for tomorrow, `-1` for yesterday) into a formatted date string and a human-readable relative label.
+
+```typescript packages/ai/src/tools/datetime.ts
+export const getRelativeDate = tool({
+  description: "Get date information for a specific number of days from today.",
+  inputSchema: z.object({
+    daysOffset: z
+      .number()
+      .describe(
+        "Number of days from today (0 = today, 1 = tomorrow, -1 = yesterday)"
+      ),
+  }),
+  execute: ({ daysOffset }) => {
+    const targetDate = addDays(new Date(), daysOffset);
+    const relativeText =
+      daysOffset === 0 ? "today" :
+      daysOffset === 1 ? "tomorrow" :
+      daysOffset === -1 ? "yesterday" :
+      daysOffset > 1 ? `in ${daysOffset} days` :
+      `${Math.abs(daysOffset)} days ago`;
+
+    return {
+      date: format(targetDate, "EEEE, MMMM do"),
+      dayOfWeek: format(targetDate, "EEEE"),
+      relativeText,
+    };
+  },
+});
+```
+
+## Tool execution flow
+
+<Steps>
+  <Step title="User sends @ai message">
+    A message containing `@ai` is received by `sendMessageToChannel`.
+  </Step>
+  <Step title="Model selects a tool">
+    During `generateText`, if the model decides it needs real-world data, it emits a tool-call step naming one of the available tools and providing validated arguments.
+  </Step>
+  <Step title="SDK validates and executes">
+    The Vercel AI SDK validates the arguments against the tool's `inputSchema` (Zod), then calls `execute`. The result is appended to the message history as a tool result.
+  </Step>
+  <Step title="Model continues or calls another tool">
+    The model receives the tool result and either calls another tool or produces a final text reply. This loop continues until the model outputs text or `stepCountIs(10)` is reached.
+  </Step>
+  <Step title="Text reply is returned">
+    `generateAIResponse` extracts the last content item of type `"text"` and saves it as a message from the ChatAI user.
+  </Step>
+</Steps>
+
+<Warning>
+  You must set the `OPENWEATHERMAP_API_KEY` environment variable for weather tools to return data. Without it, the fetch calls will fail and the model will receive an error result.
+</Warning>

@@ -1,0 +1,193 @@
+---
+title: "TanStack Query"
+description: "QueryClient configuration, suspense queries, route loaders, streamed queries, and DevTools setup."
+---
+
+The app uses [TanStack Query](https://tanstack.com/query) v5 as its server state layer. All queries are created via the `orpc` helper, which generates fully typed options objects from the shared contract. The `QueryClient` is constructed once in `src/integrations/tanstack-query/root-provider.tsx` and injected into both the React tree and the router context.
+
+## QueryClient configuration
+
+```typescript apps/web/src/integrations/tanstack-query/root-provider.tsx
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const QUERY_STALE_TIME = 300_000; // 5 minutes
+
+export function getContext() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        refetchOnWindowFocus: false,
+        staleTime: (query) => {
+          // always refetch messages
+          const flatQueryKeys = query.queryKey.flat();
+          if (
+            flatQueryKeys.includes("streamChannelMessages") ||
+            flatQueryKeys.includes("getChannelMessages")
+          ) {
+            return 0;
+          }
+          return QUERY_STALE_TIME;
+        },
+      },
+    },
+  });
+
+  return { queryClient };
+}
+```
+
+Two key choices here:
+
+- **`refetchOnWindowFocus: false`** — prevents every query from re-fetching when the browser tab regains focus, which would produce noisy network traffic in a chat app.
+- **Dynamic `staleTime`** — the stale time is normally 5 minutes, but message-related queries (`getChannelMessages` and `streamChannelMessages`) always get a stale time of `0`. This forces them to re-fetch on every mount, so the chat history is always fresh.
+
+## Provider setup
+
+The `QueryClientProvider` wraps the entire application in `main.tsx`:
+
+```tsx apps/web/src/main.tsx
+const TanStackQueryProviderContext = tanstackQueryContext();
+
+root.render(
+  <StrictMode>
+    <TanStackQueryProvider {...TanStackQueryProviderContext}>
+      <ThemeProvider>
+        <RouterProviderWithAuth />
+      </ThemeProvider>
+    </TanStackQueryProvider>
+  </StrictMode>
+);
+```
+
+The same `queryClient` instance is spread into the router context so route loaders can access it:
+
+```tsx apps/web/src/main.tsx
+const router = createRouter({
+  routeTree,
+  context: {
+    ...TanStackQueryProviderContext, // { queryClient }
+    auth: undefined!,
+  },
+});
+```
+
+## Suspense queries
+
+The chat route uses `useSuspenseQueries` to fetch channel and message data in parallel. Because the route loader has already warmed the cache with `ensureQueryData`, these hooks resolve synchronously on first render — there is no loading state to handle in the component:
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/index.tsx
+const [{ data: channel }, { data: messages }] = useSuspenseQueries({
+  queries: [
+    orpc.chat.channel.getChannel.queryOptions({ input: { uuid } }),
+    orpc.chat.message.getChannelMessages.queryOptions({ input: { uuid } }),
+  ],
+});
+```
+
+The channel list page uses the single-query variant:
+
+```tsx apps/web/src/routes/_protected/_bottom-navigation/chat.tsx
+const { data } = useSuspenseQuery(
+  orpc.chat.channel.getChannels.queryOptions()
+);
+```
+
+<Note>
+  `useSuspenseQuery` and `useSuspenseQueries` throw a Promise when data is not yet available. The nearest React `Suspense` boundary catches the throw and shows its fallback until the query resolves.
+</Note>
+
+## Route loaders with `ensureQueryData`
+
+Route loaders run before any component in the subtree renders. They call `queryClient.ensureQueryData` with the same oRPC-generated options that the component will use:
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/index.tsx
+export const Route = createFileRoute("/_protected/chat/$uuid/")({
+  loader: async ({ context: { queryClient }, params }) => {
+    await Promise.all([
+      queryClient.ensureQueryData(
+        orpc.chat.channel.getChannel.queryOptions({
+          input: { uuid: params.uuid },
+        })
+      ),
+      queryClient.ensureQueryData(
+        orpc.chat.message.getChannelMessages.queryOptions({
+          input: { uuid: params.uuid },
+        })
+      ),
+    ]);
+  },
+  component: RouteComponent,
+});
+```
+
+`ensureQueryData` returns the cached value immediately if it exists and is not stale, or fetches it if not. Wrapping both calls in `Promise.all` parallelises the two requests.
+
+## Query invalidation
+
+After a mutation succeeds, you tell TanStack Query to mark related queries as stale so they re-fetch on the next render. The `orpc` helper provides `queryKey()` methods that return the exact key TanStack Query uses internally:
+
+```tsx apps/web/src/components/new-channel.tsx
+const queryClient = useQueryClient();
+
+const { mutateAsync: createChannel } = useMutation(
+  orpc.chat.channel.createChannel.mutationOptions({
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: orpc.chat.channel.getChannels.queryKey(),
+      });
+    },
+  })
+);
+```
+
+For more complex scenarios — such as leaving a channel — you can combine `removeQueries` (drop the cache entry entirely) with `invalidateQueries` (refetch the list):
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/details.tsx
+function cleanupQueries() {
+  return Promise.all([
+    queryClient.removeQueries({
+      queryKey: orpc.chat.channel.getChannel.queryKey({ input: { uuid } }),
+    }),
+    queryClient.removeQueries({
+      queryKey: orpc.chat.message.getChannelMessages.queryKey({ input: { uuid } }),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: orpc.chat.channel.getChannels.queryKey(),
+    }),
+  ]);
+}
+```
+
+## DevTools
+
+In development, both the TanStack Router DevTools panel and the TanStack Query DevTools panel are mounted inside the unified `TanStackDevtools` widget:
+
+```tsx apps/web/src/routes/__root.tsx
+{import.meta.env.DEV && (
+  <TanStackDevtools
+    config={{ position: "bottom-left" }}
+    plugins={[
+      {
+        name: "Tanstack Router",
+        render: <TanStackRouterDevtoolsPanel />,
+      },
+      TanStackQueryDevtools,
+    ]}
+  />
+)}
+```
+
+The Query DevTools plugin is defined in `src/integrations/tanstack-query/devtools.tsx`:
+
+```tsx apps/web/src/integrations/tanstack-query/devtools.tsx
+import { ReactQueryDevtoolsPanel } from "@tanstack/react-query-devtools";
+
+export default {
+  name: "Tanstack Query",
+  render: <ReactQueryDevtoolsPanel />,
+};
+```
+
+<Tip>
+  The DevTools are tree-shaken out of production builds because they are wrapped in `import.meta.env.DEV`. No separate conditional import is needed.
+</Tip>

@@ -1,0 +1,103 @@
+---
+title: "Migrations"
+description: "How to generate, run, and manage database migrations using Drizzle Kit."
+---
+
+Drizzle Kit handles all schema migration tasks. It reads your table definitions in `packages/db/src/tables/` and produces SQL migration files.
+
+## Configuration
+
+The Drizzle Kit configuration is in `packages/db/drizzle.config.ts`:
+
+```typescript packages/db/drizzle.config.ts
+import { defineConfig } from "drizzle-kit";
+
+export default defineConfig({
+  out: "./drizzle",
+  schema: "./src/tables",
+  dialect: "postgresql",
+  dbCredentials: {
+    url: process.env.DATABASE_URL!,
+  },
+  verbose: true,
+});
+```
+
+| Option | Value | Description |
+|---|---|---|
+| `out` | `./drizzle` | Directory where migration SQL files are written |
+| `schema` | `./src/tables` | Directory Drizzle Kit reads to detect schema changes |
+| `dialect` | `postgresql` | Target database dialect |
+| `dbCredentials.url` | `DATABASE_URL` env var | Connection string to the Neon database |
+| `verbose` | `true` | Prints the SQL that will be executed |
+
+## Commands
+
+All migration commands are run from the `packages/db` directory or via the root workspace scripts.
+
+<Steps>
+  <Step title="Generate a migration">
+    After editing the table definitions in `src/tables/`, generate a new migration file:
+
+    ```bash
+    bun db:generate
+    ```
+
+    Drizzle Kit compares the current schema files against the previously generated migration history and writes a new `.sql` file into `./drizzle`.
+  </Step>
+
+  <Step title="Apply migrations">
+    Run all pending migrations against the database:
+
+    ```bash
+    bun db:migrate
+    ```
+
+    This executes the SQL files in `./drizzle` in order. It is idempotent — already-applied migrations are skipped.
+  </Step>
+
+  <Step title="Push schema directly (development)">
+    For rapid iteration during development you can push the schema directly without generating a migration file:
+
+    ```bash
+    bun db:push
+    ```
+
+    <Warning>
+    `db:push` is intended for development only. It bypasses the migration history and can lead to data loss in production. Always use `db:generate` + `db:migrate` for production deployments.
+    </Warning>
+  </Step>
+
+  <Step title="Open Drizzle Studio">
+    Drizzle Studio is a browser-based database GUI:
+
+    ```bash
+    bun db:studio
+    ```
+
+    This starts a local server and opens a UI where you can browse tables, inspect rows, and run queries interactively.
+  </Step>
+</Steps>
+
+## Visualizer
+
+The `packages/db/package.json` also includes:
+
+```bash
+bun db:visualizer
+```
+
+This starts the `drizzle-lab` schema visualizer, which renders an entity-relationship diagram of your tables.
+
+## Migration file location
+
+Generated SQL files are stored in `packages/db/drizzle/`. Commit these files to source control — they are the authoritative migration history for the database.
+
+<Tip>
+If you add a new table or column, the typical workflow is:
+
+1. Edit the table definition in `packages/db/src/tables/`
+2. Run `bun db:generate` to create the SQL migration
+3. Review the generated SQL in `packages/db/drizzle/`
+4. Run `bun db:migrate` to apply it
+</Tip>

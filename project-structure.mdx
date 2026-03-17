@@ -1,0 +1,124 @@
+---
+title: "Project structure"
+description: "An overview of the monorepo layout and the purpose of each workspace package."
+---
+
+## Directory tree
+
+```
+hono-orpc/
+├── apps/
+│   ├── api/          # Hono backend server
+│   └── web/          # React frontend application
+├── packages/
+│   ├── db/           # Drizzle ORM schema and database utilities
+│   └── ai/           # AI tools and model integrations
+└── playgrounds/
+    └── ai/           # AI experimentation playground
+```
+
+The repository uses **Bun workspaces**, declared in the root `package.json`:
+
+```json
+{
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "playgrounds/*"
+  ]
+}
+```
+
+Every workspace package is symlinked into the root `node_modules`, so cross-package imports resolve at TypeScript compile time and at runtime with no build step.
+
+## Workspace packages
+
+### `apps/api` — Hono backend server
+
+**Package name:** `@hono-orpc/api`
+
+The API server is a [Hono](https://hono.dev) application served by Bun. It exposes:
+
+- `/api/auth/**` — Better-Auth session endpoints (login, OAuth callback, etc.)
+- `/api/rpc/**` — All oRPC endpoints (chat, user, health)
+- `/api/rpc/reference` — Auto-generated OpenAPI documentation UI
+
+The package exports its oRPC contract so the frontend can import it directly:
+
+```json
+{
+  "exports": {
+    "./contract": "./src/modules/contract.ts"
+  }
+}
+```
+
+This is what makes the frontend type-safe: it imports the exact same contract object that the backend was built against.
+
+**Key dependencies:** `hono`, `@orpc/server`, `@orpc/openapi`, `better-auth`, `drizzle-orm`, `@hono-orpc/db`, `@hono-orpc/ai`
+
+### `apps/web` — React frontend
+
+**Package name:** `@hono-orpc/web`
+
+The frontend is a [Vite](https://vite.dev) + React 19 single-page application running on port 3001 in development. It uses file-based routing via TanStack Router with auto-generated route types.
+
+**Key dependencies:** `react`, `@tanstack/react-router`, `@tanstack/react-query`, `@orpc/tanstack-query`, `@orpc/openapi-client`, `better-auth`, `tailwindcss`, and Shadcn/ui (Radix primitives)
+
+### `packages/db` — Database layer
+
+**Package name:** `@hono-orpc/db`
+
+Contains all Drizzle ORM table definitions, relations, Zod schema derivations, and the database client. It exports three entry points:
+
+```json
+{
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema/index.ts",
+    "./tables": "./src/tables/index.ts"
+  }
+}
+```
+
+- **`@hono-orpc/db`** — The Drizzle client instance (`db`)
+- **`@hono-orpc/db/schema`** — Derived Zod schemas (`channelSchema`, `messageSchema`, `userSchema`, etc.)
+- **`@hono-orpc/db/tables`** — Raw Drizzle table objects for use in queries
+
+The package also owns all migration tooling (`drizzle-kit`). Run `bun db:migrate` from the root to apply migrations.
+
+**Key dependencies:** `drizzle-orm`, `drizzle-zod`, `@neondatabase/serverless`, `zod`
+
+### `packages/ai` — AI integration
+
+**Package name:** `@hono-orpc/ai`
+
+Contains the `generateResponse` function, the AI tool definitions (e.g., `getCurrentWeather`), and the OpenRouter model configuration. Keeping AI logic in its own package allows it to be used from both `apps/api` and the `playgrounds/ai` workspace without duplication.
+
+```json
+{
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts"
+  }
+}
+```
+
+**Key dependencies:** `ai` (Vercel AI SDK), `@openrouter/ai-sdk-provider`, `zod`
+
+## Explore further
+
+<CardGroup cols={2}>
+  <Card title="Architecture overview" icon="sitemap" href="/architecture/overview">
+    Understand how data flows through all layers of the stack.
+  </Card>
+  <Card title="Monorepo architecture" icon="cubes" href="/architecture/monorepo">
+    Learn how Bun workspaces wire the packages together.
+  </Card>
+  <Card title="Backend: Hono & oRPC" icon="server" href="/backend/hono-orpc">
+    See how the Hono server and oRPC contracts are structured.
+  </Card>
+  <Card title="End-to-end type safety" icon="shield-check" href="/architecture/type-safety">
+    Follow the TypeScript types from database table to React component.
+  </Card>
+</CardGroup>

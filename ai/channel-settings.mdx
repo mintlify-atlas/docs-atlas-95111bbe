@@ -1,0 +1,147 @@
+---
+title: "Channel AI settings"
+description: "Per-channel configuration for the AI assistant: enabling AI, selecting a model, and controlling message context length."
+---
+
+AI behaviour is configured independently for each channel. The channel owner can enable the AI, choose which model to use, and set how many previous messages are included as context for each response.
+
+## The `channelSettingsSchema`
+
+Channel settings are defined and validated with Zod in `packages/db/src/schema/custom.ts`:
+
+```typescript packages/db/src/schema/custom.ts
+import { availableModels } from "@hono-orpc/ai/types";
+import { z } from "zod/v4";
+
+export const channelSettingsSchema = z.object({
+  ai: z.object({
+    enabled: z.boolean().default(false),
+    model: z.enum(availableModels).default("openai/gpt-oss-120b:free"),
+    maxMessages: z.number().default(10),
+  }),
+});
+
+export type ChannelSettings = z.infer<typeof channelSettingsSchema>;
+```
+
+The schema imports `availableModels` directly from the `@hono-orpc/ai/types` entry point, so the model enum stays in sync with the AI package automatically.
+
+## Configuration fields
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `ai.enabled` | `boolean` | `false` | Whether the AI responds when `@ai` is mentioned |
+| `ai.model` | `OpenRouterModel` | `"openai/gpt-oss-120b:free"` | The model used to generate responses |
+| `ai.maxMessages` | `number` | `10` | Maximum number of recent messages fetched as context |
+
+<Note>
+  AI is **disabled by default** for all new channels. A channel owner must explicitly enable it via the settings API.
+</Note>
+
+## API endpoints
+
+Two oRPC procedures manage channel settings. Both require the caller to be the **channel owner** (enforced by `userIsChannelOwnerMiddleware`).
+
+### Get settings
+
+```
+GET /api/rpc/chat/channel/{uuid}/settings
+```
+
+Returns the full `ChannelSettings` object for the given channel UUID.
+
+### Set settings
+
+```
+POST /api/rpc/chat/channel/{uuid}/settings
+```
+
+Replaces the channel's settings with the provided object and returns the updated settings.
+
+```typescript packages/api/src/modules/chat/channel/channel.contract.ts
+const setChannelSettings = channelContract
+  .route({
+    method: "POST",
+    description: "Set the settings of a channel",
+    path: "/chat/channel/{uuid}/settings",
+  })
+  .errors({
+    FORBIDDEN: {
+      message: "You are not the owner of this channel",
+    },
+  })
+  .input(
+    z.object({
+      uuid: z.uuid().describe("The uuid of the channel"),
+      settings: channelSettingsSchema,
+    })
+  )
+  .output(channelSettingsSchema);
+```
+
+The handler simply writes the entire settings object to the database:
+
+```typescript apps/api/src/modules/chat/channel/channel.router.ts
+const setChannelSettings = chatRouter.setChannelSettings
+  .use(authMiddleware)
+  .use(userIsChannelOwnerMiddleware)
+  .handler(async ({ input }) => {
+    await db
+      .update(channel)
+      .set({ settings: input.settings })
+      .where(eq(channel.uuid, input.uuid));
+
+    return input.settings;
+  });
+```
+
+## How to enable AI in a channel
+
+<Steps>
+  <Step title="Authenticate as the channel owner">
+    Only the user who created the channel can modify its settings.
+  </Step>
+  <Step title="Fetch the current settings">
+    Call `GET /api/rpc/chat/channel/{uuid}/settings` to retrieve the existing configuration before making changes.
+  </Step>
+  <Step title="Send updated settings">
+    Call `POST /api/rpc/chat/channel/{uuid}/settings` with the `settings` body. Set `ai.enabled` to `true` and optionally choose a model and `maxMessages`.
+
+    ```json
+    {
+      "uuid": "<channel-uuid>",
+      "settings": {
+        "ai": {
+          "enabled": true,
+          "model": "x-ai/grok-4-fast:free",
+          "maxMessages": 15
+        }
+      }
+    }
+    ```
+  </Step>
+  <Step title="Mention @ai in a message">
+    Any channel member can now trigger an AI response by including `@ai` anywhere in their message.
+  </Step>
+</Steps>
+
+## `maxMessages` and context length
+
+The `maxMessages` value controls how many recent messages are fetched from the database when generating a response. A higher value gives the model more conversational context but increases token usage and cost.
+
+```typescript apps/api/src/lib/utils.ts
+const lastMessages = await db.query.message.findMany({
+  where: eq(message.channelUuid, channelUuid),
+  orderBy: desc(message.createdAt),
+  limit: channelAISettings.maxMessages,
+  with: {
+    sender: true,
+  },
+});
+```
+
+Messages are fetched in descending order by `createdAt` (most recent first) and then reversed before being passed to the model so that history is chronological.
+
+<Tip>
+  Start with the default `maxMessages: 10`. Increase it only if the AI needs more context to give useful replies — each additional message increases the tokens sent to the model.
+</Tip>

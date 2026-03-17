@@ -1,80 +1,127 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Clone the repository and run Hono oRPC Chat locally in a few minutes."
 ---
 
-## Get started in three steps
-
-Get your documentation site running locally and make your first customization.
-
-### Step 1: Set up your local environment
-
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
-
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  Hono oRPC Chat uses **Bun** as its runtime, package manager, and workspace orchestrator. Make sure you have Bun installed before proceeding. Install it from [bun.sh](https://bun.sh).
 </Note>
+
+## Prerequisites
+
+Before you begin, make sure you have the following:
+
+- **Bun** v1.0 or later — `curl -fsSL https://bun.sh/install | bash`
+- **PostgreSQL** database — a [Neon](https://neon.tech) free-tier account works perfectly
+- **OpenRouter API key** — sign up at [openrouter.ai](https://openrouter.ai) (the app uses `openai/gpt-oss-120b:free` by default, which is free)
+- **Google OAuth credentials** — create a project in [Google Cloud Console](https://console.cloud.google.com) and enable the OAuth 2.0 API
+
+## Setup
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/aldotestino/hono-orpc.git
+    cd hono-orpc
+    ```
+  </Step>
+
+  <Step title="Install dependencies">
+    Install all workspace dependencies from the repository root. Bun resolves them across all packages in a single pass.
+
+    ```bash
+    bun install
+    ```
+  </Step>
+
+  <Step title="Configure environment variables">
+    Create a `.env` file in the repository root (and/or in `apps/api/` and `packages/db/` if you prefer per-package env files). The following variables are required:
+
+    ```bash
+    # PostgreSQL connection string (Neon or any other PostgreSQL provider)
+    DATABASE_URL="postgresql://user:password@host/dbname?sslmode=require"
+
+    # Google OAuth credentials
+    GOOGLE_CLIENT_ID="your-google-client-id"
+    GOOGLE_CLIENT_SECRET="your-google-client-secret"
+
+    # OpenRouter API key for AI assistant functionality
+    OPENROUTER_API_KEY="sk-or-..."
+
+    # Optional: OpenWeatherMap key for the weather AI tool
+    OPENWEATHERMAP_API_KEY="your-openweathermap-api-key"
+    ```
+
+    <Tip>
+      `DATABASE_URL` is used by both `packages/db` (Drizzle migrations) and `apps/api` (runtime queries). `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are read by `apps/api/src/lib/auth.ts`. `OPENROUTER_API_KEY` is read by `packages/ai/src/index.ts`.
+    </Tip>
+  </Step>
+
+  <Step title="Run database migrations">
+    Apply the Drizzle ORM migrations to set up all tables in your PostgreSQL database:
+
+    ```bash
+    bun db:migrate
+    ```
+
+    This runs `drizzle-kit migrate` inside `packages/db`. The migrations live in `packages/db/drizzle/`.
+  </Step>
+
+  <Step title="Start the development servers">
+    Open two terminal tabs and start each server:
+
+    ```bash
+    # Terminal 1 — Hono API server (hot-reload via bun --watch)
+    bun api
+    ```
+
+    ```bash
+    # Terminal 2 — Vite dev server for the React frontend
+    bun web
+    ```
+
+    The API server starts on `http://localhost:3000` and the web app on `http://localhost:3001`.
+  </Step>
+</Steps>
+
+## Available scripts
+
+All scripts are defined in the root `package.json` and delegate to the appropriate workspace:
+
+```json
+{
+  "scripts": {
+    "api": "bun --cwd apps/api dev",
+    "web": "bun --cwd apps/web dev",
+    "build": "bun run --cwd apps/web build",
+    "start": "bun run --cwd apps/api start",
+    "db:generate": "bun run --cwd packages/db db:generate",
+    "db:migrate": "bun run --cwd packages/db db:migrate",
+    "db:push": "bun run --cwd packages/db db:push",
+    "db:studio": "bun run --cwd packages/db db:studio",
+    "db:visualizer": "bun run --cwd packages/db db:visualizer"
+  }
+}
+```
+
+| Script | Description |
+|---|---|
+| `bun api` | Start the Hono API server in watch mode |
+| `bun web` | Start the Vite frontend dev server on port 3001 |
+| `bun build` | Build the React frontend for production |
+| `bun start` | Run the API server without watch mode |
+| `bun db:generate` | Generate new Drizzle migration files from schema changes |
+| `bun db:migrate` | Apply pending migrations to the database |
+| `bun db:push` | Push schema directly to the database (no migration file) |
+| `bun db:studio` | Open Drizzle Studio in the browser |
+| `bun db:visualizer` | Open Drizzle Lab visualizer |
+
+## OpenAPI documentation
+
+Once the API server is running, the auto-generated OpenAPI specification is available at:
+
+```
+http://localhost:3000/api/rpc/reference
+```
+
+This spec is generated automatically from your Zod schemas and oRPC route definitions — no separate OpenAPI file to maintain.

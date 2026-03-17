@@ -1,0 +1,140 @@
+---
+title: "Hono & oRPC"
+description: "How the Hono server is wired together with the oRPC router to serve the API, static assets, and an auto-generated OpenAPI spec."
+---
+
+The API server is a single [Hono](https://hono.dev) application that combines three concerns: serving the compiled React frontend, handling authentication via Better-Auth, and dispatching all typed RPC calls through oRPC's `OpenAPIHandler`.
+
+## Server entry point
+
+The full server is defined in `apps/api/src/index.ts`:
+
+```typescript apps/api/src/index.ts
+import { OpenAPIHandler } from "@orpc/openapi/fetch";
+import { OpenAPIReferencePlugin } from "@orpc/openapi/plugins";
+import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
+import { Hono } from "hono";
+import { logger } from "hono/logger";
+import { auth } from "./lib/auth";
+import { seedChatAIUser } from "./lib/seed";
+import { serveWebApp } from "./middlewares/serve-web-app";
+import router from "./modules/router";
+
+// seed db with ai user
+await seedChatAIUser();
+
+const handler = new OpenAPIHandler(router, {
+  plugins: [
+    new OpenAPIReferencePlugin({
+      schemaConverters: [new ZodToJsonSchemaConverter()],
+      specGenerateOptions: {
+        info: {
+          title: "Hono oRPC Chat",
+          version: "0.0.1",
+        },
+        servers: [{ url: "/api/rpc" }],
+      },
+    }),
+  ],
+});
+
+const app = new Hono()
+  .use("*", serveWebApp)
+  .use(logger())
+  .basePath("/api")
+  .on(["POST", "GET"], "/auth/**", (c) => auth.handler(c.req.raw))
+  .use("/rpc/*", async (c, next) => {
+    const { matched, response } = await handler.handle(c.req.raw, {
+      prefix: "/api/rpc",
+      context: {
+        headers: c.req.raw.headers,
+      },
+    });
+
+    if (matched) {
+      return c.newResponse(response.body, response);
+    }
+
+    await next();
+  });
+
+export default app;
+```
+
+## Route layout
+
+| Pattern | Handler | Purpose |
+|---|---|---|
+| `*` | `serveWebApp` | Serve the compiled React SPA and static assets |
+| `GET/POST /api/auth/**` | `auth.handler` | Better-Auth session, sign-in, sign-up, OAuth callbacks |
+| `GET/POST /api/rpc/*` | `OpenAPIHandler` | All oRPC procedures (type-safe RPC + OpenAPI) |
+
+Hono processes middleware top-to-bottom. `serveWebApp` runs first on every request, but passes through immediately when the path starts with `/api`.
+
+## The OpenAPIHandler
+
+`OpenAPIHandler` from `@orpc/openapi/fetch` wraps the oRPC router and does two things:
+
+1. **Dispatches RPC calls** — it matches the incoming `Request` against the router, resolves the correct handler, runs middleware, and returns a typed `Response`.
+2. **Generates the OpenAPI spec** — via `OpenAPIReferencePlugin`, it exposes a `/api/rpc/openapi.json` endpoint that derives the full spec from your Zod schemas automatically.
+
+The `ZodToJsonSchemaConverter` translates Zod v4 schemas into JSON Schema objects that the OpenAPI spec can reference.
+
+```typescript
+const handler = new OpenAPIHandler(router, {
+  plugins: [
+    new OpenAPIReferencePlugin({
+      schemaConverters: [new ZodToJsonSchemaConverter()],
+      specGenerateOptions: {
+        info: { title: "Hono oRPC Chat", version: "0.0.1" },
+        servers: [{ url: "/api/rpc" }],
+      },
+    }),
+  ],
+});
+```
+
+When `handler.handle()` is called it returns `{ matched, response }`. If the request path falls outside `/api/rpc/*`, `matched` is `false` and Hono continues to the next middleware.
+
+## Passing context
+
+The raw `Headers` object from the incoming request is injected as the initial oRPC context:
+
+```typescript
+await handler.handle(c.req.raw, {
+  prefix: "/api/rpc",
+  context: {
+    headers: c.req.raw.headers,
+  },
+});
+```
+
+Every middleware and handler in the router can then read from `context.headers`. The auth middleware uses these headers to call `auth.api.getSession()` and extend the context with the authenticated `user`.
+
+## Startup seeding
+
+Before the server starts accepting requests, `seedChatAIUser()` runs to ensure the AI bot user exists in the database. It uses `onConflictDoUpdate` so repeated restarts are idempotent.
+
+## Static file serving
+
+The `serveWebApp` middleware handles the frontend. It routes asset requests to the `./public` directory and falls back to `/index.html` for all other non-API paths, enabling client-side routing in the React SPA.
+
+```typescript apps/api/src/middlewares/serve-web-app.ts
+import type { MiddlewareHandler } from "hono";
+import { serveStatic } from "hono/bun";
+
+const STATIC_FILE_REGEX =
+  /\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|map)$/;
+
+export const serveWebApp: MiddlewareHandler = (c, next) => {
+  if (c.req.path.startsWith("/api")) {
+    return next();
+  }
+
+  if (c.req.path.match(STATIC_FILE_REGEX)) {
+    return serveStatic({ root: "./public" })(c, next);
+  }
+
+  return serveStatic({ path: "/index.html", root: "./public" })(c, next);
+};
+```

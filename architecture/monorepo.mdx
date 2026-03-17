@@ -1,0 +1,146 @@
+---
+title: "Monorepo architecture"
+description: "How Bun workspaces wire together the apps and shared packages in the Hono oRPC Chat repository."
+---
+
+## Why a monorepo?
+
+Hono oRPC Chat keeps the backend, frontend, database layer, and AI utilities in a single repository managed by **Bun workspaces**. This approach delivers several concrete benefits:
+
+- **Shared type safety** — Types flow seamlessly between the frontend and backend without publishing packages or copying type definitions.
+- **Code reusability** — Shared utilities, Zod schemas, and oRPC contracts are imported directly across apps.
+- **Unified tooling** — A single `bun install` installs all dependencies. Linting and formatting run once for the whole repo with [Ultracite](https://ultracite.dev) (Biome-based).
+- **Simplified dependency management** — Workspace references (`workspace:*`) keep inter-package versions in sync automatically.
+- **Cross-package hot reload** — Because Bun resolves workspace packages via symlinks rather than compiled artifacts, changes to `packages/db` are immediately reflected in `apps/api` during development.
+
+## Workspace configuration
+
+The root `package.json` declares three workspace globs:
+
+```json
+{
+  "name": "hono-orpc",
+  "type": "module",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "playgrounds/*"
+  ]
+}
+```
+
+Bun scans each directory matching these globs, finds the `package.json` inside, and registers the package name as a resolvable module. Any `workspace:*` reference in a `dependencies` block resolves to the local directory instead of the npm registry.
+
+## Packages and their names
+
+| Directory | Package name | Consumed by |
+|---|---|---|
+| `apps/api` | `@hono-orpc/api` | `apps/web` (contract import) |
+| `apps/web` | `@hono-orpc/web` | standalone |
+| `packages/db` | `@hono-orpc/db` | `apps/api`, `apps/web` |
+| `packages/ai` | `@hono-orpc/ai` | `apps/api`, `packages/db` |
+
+## Cross-package imports in practice
+
+### `apps/api` consuming `packages/db`
+
+`apps/api/package.json` declares:
+
+```json
+{
+  "dependencies": {
+    "@hono-orpc/ai": "workspace:*",
+    "@hono-orpc/db": "workspace:*"
+  }
+}
+```
+
+At runtime, `import db from '@hono-orpc/db'` resolves to `packages/db/src/index.ts` — the live source file. There is no compile step needed.
+
+### `apps/web` consuming `apps/api` contract
+
+`apps/api/package.json` exports a single sub-path for the contract:
+
+```json
+{
+  "exports": {
+    "./contract": "./src/modules/contract.ts"
+  }
+}
+```
+
+`apps/web/package.json` consumes it:
+
+```json
+{
+  "dependencies": {
+    "@hono-orpc/api": "workspace:*",
+    "@hono-orpc/db": "workspace:*"
+  }
+}
+```
+
+This import in the frontend:
+
+```typescript
+import contract from "@hono-orpc/api/contract";
+```
+
+...resolves directly to `apps/api/src/modules/contract.ts`. The frontend and backend share the exact same contract object — not a copy, not a generated file.
+
+### `packages/db` exports
+
+`packages/db` exposes three entry points to keep consumers from importing internal implementation details:
+
+```json
+{
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema/index.ts",
+    "./tables": "./src/tables/index.ts"
+  }
+}
+```
+
+- `@hono-orpc/db` — the Drizzle `db` client instance
+- `@hono-orpc/db/schema` — derived Zod schemas and inferred TypeScript types
+- `@hono-orpc/db/tables` — raw Drizzle table objects for writing queries
+
+### `packages/ai` exports
+
+```json
+{
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts"
+  }
+}
+```
+
+- `@hono-orpc/ai` — the `generateResponse` function and OpenRouter client
+- `@hono-orpc/ai/types` — shared TypeScript types for AI messages and settings
+
+## Root dev tooling
+
+The root `package.json` defines top-level scripts that delegate to individual workspaces via `--cwd`:
+
+```json
+{
+  "scripts": {
+    "api": "bun --cwd apps/api dev",
+    "web": "bun --cwd apps/web dev",
+    "db:generate": "bun run --cwd packages/db db:generate",
+    "db:migrate": "bun run --cwd packages/db db:migrate",
+    "db:push": "bun run --cwd packages/db db:push",
+    "db:studio": "bun run --cwd packages/db db:studio",
+    "db:visualizer": "bun run --cwd packages/db db:visualizer"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.2.3",
+    "ultracite": "5.3.4"
+  }
+}
+```
+
+Dev dependencies that are used across all packages (Biome, TypeScript) are hoisted to the root so they only need to be installed once.

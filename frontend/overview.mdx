@@ -1,0 +1,161 @@
+---
+title: "Frontend Overview"
+description: "React 19, Vite, TanStack Router, TanStack Query, and the oRPC client — how the web app is structured and how it connects to the backend."
+---
+
+The frontend is a React 19 single-page application built with Vite. It uses TanStack Router for file-based routing, TanStack Query for server state management, and the oRPC client to make fully type-safe calls to the Hono backend.
+
+## Tech stack
+
+<CardGroup cols={2}>
+  <Card title="React 19 + Vite" icon="bolt">
+    The app is bootstrapped with Vite and the `@vitejs/plugin-react` plugin. The build output lands in `apps/api/public/` so the Hono server can serve it as a static SPA.
+  </Card>
+  <Card title="TanStack Router" icon="route">
+    File-based routing with full TypeScript type safety, route loaders for data prefetching, and `beforeLoad` guards for authentication.
+  </Card>
+  <Card title="TanStack Query" icon="database">
+    Server state management with suspense queries, streamed queries for real-time SSE, and smart `staleTime` configuration.
+  </Card>
+  <Card title="Tailwind CSS v4 + Shadcn/ui" icon="palette">
+    Utility-first styling with the `@tailwindcss/vite` plugin and a set of Radix UI-based components from Shadcn/ui.
+  </Card>
+</CardGroup>
+
+## Key dependencies
+
+| Package | Version | Purpose |
+|---|---|---|
+| `react` | ^19.0.0 | UI framework |
+| `@tanstack/react-router` | ^1.130.2 | File-based, type-safe routing |
+| `@tanstack/react-query` | ^5.66.5 | Server state and caching |
+| `@orpc/openapi-client` | ^1.8.1 | HTTP client with OpenAPI link |
+| `@orpc/tanstack-query` | ^1.8.1 | oRPC ↔ TanStack Query bridge |
+| `tailwindcss` | ^4.0.6 | Utility CSS |
+| `better-auth` | ^1.3.7 | Auth session client |
+| `react-hook-form` + `zod` | latest | Form validation |
+| `sonner` | ^2.0.7 | Toast notifications |
+
+## Source directory structure
+
+```
+apps/web/src/
+├── main.tsx                  # App entry point — router + providers
+├── styles.css                # Global Tailwind styles
+├── routeTree.gen.ts          # Auto-generated route tree (do not edit)
+├── routes/
+│   ├── __root.tsx            # Root route with DevTools and Toaster
+│   ├── _auth/                # Unauthenticated route group
+│   │   ├── route.tsx         # Redirects to /chat if already signed in
+│   │   ├── index.tsx         # Sign-in page
+│   │   └── sign-up.tsx       # Sign-up page
+│   └── _protected/           # Authenticated route group
+│       ├── route.tsx         # beforeLoad auth guard
+│       ├── _bottom-navigation/
+│       │   ├── route.tsx     # Bottom nav shell
+│       │   ├── chat.tsx      # Channel list page
+│       │   └── profile.tsx   # User profile page
+│       └── chat.$uuid/
+│           ├── index.tsx     # Chat room with live streaming
+│           └── details.tsx   # Channel details / settings
+├── components/
+│   ├── ui/                   # Shadcn/ui primitives
+│   ├── new-channel.tsx       # Create channel drawer
+│   ├── message-input.tsx     # Message send form
+│   ├── message-box.tsx       # Rendered message bubble
+│   └── live-messages-status-indicator.tsx
+├── integrations/
+│   └── tanstack-query/
+│       ├── root-provider.tsx # QueryClient factory and Provider
+│       └── devtools.tsx      # DevTools panel config
+├── lib/
+│   ├── orpc-client.ts        # oRPC client + TanStack Query utils
+│   ├── auth.ts               # better-auth client
+│   ├── utils.ts              # cn() helper
+│   ├── hooks/                # useAutoScroll, useDebounce
+│   └── schema/               # Shared Zod schemas
+└── providers/
+    └── theme-provider.tsx    # next-themes dark mode provider
+```
+
+## How the frontend connects to the backend
+
+The frontend never constructs raw URLs or manually serialises request bodies. Instead, `apps/web/src/lib/orpc-client.ts` creates a typed client from the shared contract package:
+
+```typescript apps/web/src/lib/orpc-client.ts
+import contract from "@hono-orpc/api/contract";
+import { createORPCClient } from "@orpc/client";
+import { OpenAPILink } from "@orpc/openapi-client/fetch";
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+
+const link = new OpenAPILink(contract, {
+  url: `${window.location.origin}/api/rpc`,
+  eventIteratorKeepAliveEnabled: true,
+  eventIteratorKeepAliveInterval: 5000,
+  eventIteratorKeepAliveComment: "",
+});
+
+export const client = createORPCClient(link);
+export const orpc = createTanstackQueryUtils(client);
+```
+
+The `orpc` object exposes every procedure as a set of TanStack Query helpers — `queryOptions()`, `mutationOptions()`, and `queryKey()` — all inferred from the contract's TypeScript types.
+
+During development, Vite proxies `/api` requests to `http://localhost:3000` (the Hono server). In production, both the API and the SPA are served from the same origin so no proxy is needed.
+
+## Application entry point
+
+The `main.tsx` entry point wires the router to the QueryClient and the auth session:
+
+```typescript apps/web/src/main.tsx
+const TanStackQueryProviderContext = tanstackQueryContext();
+const router = createRouter({
+  routeTree,
+  context: {
+    ...TanStackQueryProviderContext,
+    auth: undefined!, // populated by RouterProviderWithAuth
+  },
+  defaultPreload: "intent",
+  scrollRestoration: true,
+  defaultStructuralSharing: true,
+  defaultPreloadStaleTime: 0,
+});
+```
+
+The `RouterProviderWithAuth` component resolves the auth session before rendering the router, displaying a spinner while the session loads:
+
+```tsx apps/web/src/main.tsx
+function RouterProviderWithAuth() {
+  const auth = authClient.useSession();
+
+  if (auth.isPending) {
+    return (
+      <div className="grid h-screen place-items-center">
+        <Loader className="size-10 animate-spin" />
+      </div>
+    );
+  }
+
+  return <RouterProvider context={{ auth }} router={router} />;
+}
+```
+
+## Pages in this section
+
+<CardGroup cols={2}>
+  <Card title="TanStack Router" href="/frontend/tanstack-router">
+    File-based routing, auth guards, route loaders, and dynamic routes.
+  </Card>
+  <Card title="TanStack Query" href="/frontend/tanstack-query">
+    QueryClient configuration, suspense queries, and DevTools.
+  </Card>
+  <Card title="oRPC Client" href="/frontend/orpc-client">
+    How the typed client is created and used to generate query options.
+  </Card>
+  <Card title="Real-Time Streaming" href="/frontend/streaming-queries">
+    Streaming SSE messages into the UI with `experimental_streamedQuery`.
+  </Card>
+  <Card title="Mutations" href="/frontend/mutations">
+    Creating channels, sending messages, and cache invalidation patterns.
+  </Card>
+</CardGroup>

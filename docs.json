@@ -1,122 +1,139 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "Hono oRPC Chat",
+  "theme": "palm",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#6366f1",
+    "light": "#818cf8",
+    "dark": "#4f46e5"
   },
-  "favicon": "/favicon.svg",
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/aldotestino/hono-orpc"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/aldotestino/hono-orpc"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Overview",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
+              "introduction",
               "quickstart",
-              "development"
+              "project-structure"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Architecture",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
-            ]
-          },
-          {
-            "group": "Writing content",
-            "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
-            ]
-          },
-          {
-            "group": "AI tools",
-            "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "architecture/overview",
+              "architecture/monorepo",
+              "architecture/type-safety"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "Backend",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Hono & oRPC",
             "pages": [
-              "api-reference/introduction"
+              "backend/hono-orpc",
+              "backend/contracts",
+              "backend/handlers",
+              "backend/middleware"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Database",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "backend/database/drizzle-orm",
+              "backend/database/schema",
+              "backend/database/migrations"
+            ]
+          },
+          {
+            "group": "Authentication",
+            "pages": [
+              "backend/auth/better-auth",
+              "backend/auth/providers"
+            ]
+          },
+          {
+            "group": "Real-Time",
+            "pages": [
+              "backend/realtime/sse-streaming",
+              "backend/realtime/event-publisher"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Frontend",
+        "groups": [
+          {
+            "group": "React Stack",
+            "pages": [
+              "frontend/overview",
+              "frontend/tanstack-router",
+              "frontend/tanstack-query"
+            ]
+          },
+          {
+            "group": "oRPC Client",
+            "pages": [
+              "frontend/orpc-client",
+              "frontend/streaming-queries",
+              "frontend/mutations"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "AI Integration",
+        "groups": [
+          {
+            "group": "AI Setup",
+            "pages": [
+              "ai/overview",
+              "ai/models",
+              "ai/tools"
+            ]
+          },
+          {
+            "group": "Channel AI",
+            "pages": [
+              "ai/channel-settings",
+              "ai/response-generation"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api-reference/overview",
+              "api-reference/health",
+              "api-reference/auth",
+              "api-reference/channels",
+              "api-reference/messages",
+              "api-reference/users"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

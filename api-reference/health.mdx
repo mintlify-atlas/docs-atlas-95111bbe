@@ -1,0 +1,44 @@
+---
+title: "Health"
+description: "Server liveness check endpoint"
+---
+
+The health endpoint lets you verify that the API server is running and reachable. It requires no authentication.
+
+---
+
+## GET /api/rpc/health
+
+Returns the current health status of the server.
+
+**Authentication:** Not required
+
+### Response
+
+<ResponseField name="status" type="string" required>
+  Always `"ok"` when the server is healthy.
+</ResponseField>
+
+### Example
+
+<CodeGroup>
+
+```bash curl
+curl https://example.com/api/rpc/health
+```
+
+```ts TypeScript
+const res = await fetch("/api/rpc/health");
+const data = await res.json();
+// { status: "ok" }
+```
+
+</CodeGroup>
+
+**200 response**
+
+```json
+{
+  "status": "ok"
+}
+```

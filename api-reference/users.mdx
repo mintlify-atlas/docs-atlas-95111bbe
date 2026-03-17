@@ -1,0 +1,76 @@
+---
+title: "Users"
+description: "Search for users to add to channels"
+---
+
+The user endpoint allows you to search for other registered users by name or email. This is typically used when adding members to a channel.
+
+---
+
+## POST /api/rpc/user/search
+
+Searches for users matching the given query string.
+
+**Authentication:** Required
+
+### Request body
+
+<ParamField body="query" type="string" required>
+  The search string to match against user names and email addresses.
+</ParamField>
+
+### Response
+
+An array of [User](#user-object) objects matching the query.
+
+**Errors:** `UNAUTHORIZED` (no valid session)
+
+### Example
+
+<CodeGroup>
+
+```bash curl
+curl -X POST https://example.com/api/rpc/user/search \
+  -b cookies.txt \
+  -H "Content-Type: application/json" \
+  -d '{"query": "alice"}'
+```
+
+```ts TypeScript
+const users = await orpc.user.searchUser.mutate({ query: "alice" });
+```
+
+</CodeGroup>
+
+```json Response
+[
+  {
+    "id": "user_abc123",
+    "name": "Alice",
+    "email": "alice@example.com",
+    "image": null
+  }
+]
+```
+
+---
+
+## Data types
+
+### User object
+
+<ResponseField name="id" type="string">
+  Unique identifier of the user.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Display name of the user.
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  Email address of the user.
+</ResponseField>
+
+<ResponseField name="image" type="string | null">
+  URL of the user's profile image, or `null` if not set.
+</ResponseField>

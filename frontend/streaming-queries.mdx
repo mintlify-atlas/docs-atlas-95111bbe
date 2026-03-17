@@ -1,0 +1,160 @@
+---
+title: "Real-Time Streaming"
+description: "How the chat room consumes a live SSE stream from the backend using TanStack Query's experimental_streamedQuery and the oRPC async-iterator client."
+---
+
+The chat room page displays two layers of messages: a static snapshot fetched at load time and a live stream of new messages delivered over Server-Sent Events. Both layers coexist in the same component without any custom WebSocket management or polling logic.
+
+## Architecture overview
+
+```
+Backend                         Frontend
+───────                         ────────
+SSE endpoint                    OpenAPILink (keep-alive)
+  │                               │
+  └─ async iterator  ──────────►  client.chat.message
+                                    .streamChannelMessages()
+                                        │
+                              experimental_streamedQuery()
+                                        │
+                              useQuery() ──► liveMessages[]
+```
+
+The `experimental_streamedQuery` adapter bridges an async iterator (what the oRPC client returns for streaming procedures) into a TanStack Query-managed array that grows as new events arrive.
+
+## Setting up the streamed query
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/index.tsx
+import {
+  experimental_streamedQuery,
+  useQuery,
+  useSuspenseQueries,
+} from "@tanstack/react-query";
+import { client, orpc } from "@/lib/orpc-client";
+
+const {
+  data: liveMessages,
+  isError: isLiveMessagesError,
+  fetchStatus: liveMessagesFetchStatus,
+} = useQuery({
+  queryKey: orpc.chat.message.streamChannelMessages.queryKey({
+    input: { uuid },
+  }),
+  // workaround for https://github.com/TanStack/query/releases/tag/v5.86.0
+  // (queryFn -> streamFn) — when fixed, use orpc.chat.message
+  // .streamChannelMessages.experimental_streamedOptions({ input: { uuid } })
+  queryFn: experimental_streamedQuery({
+    streamFn: ({ signal }) =>
+      client.chat.message.streamChannelMessages({ uuid }, { signal }),
+  }),
+});
+```
+
+### Why `client` instead of `orpc` here?
+
+`experimental_streamedQuery` requires a `streamFn` that returns an async iterator directly. The `orpc` helper's `.queryOptions()` method wraps the call for regular (non-streaming) queries. For streaming, the raw `client` is used to get the async iterator, and `experimental_streamedQuery` handles the TanStack Query integration.
+
+<Note>
+  The commented-out code shows the future API (`experimental_streamedOptions`) that oRPC will provide once TanStack Query stabilises the `streamFn` parameter. For now, the workaround manually passes `queryFn` with `experimental_streamedQuery`.
+</Note>
+
+## Keep-alive configuration
+
+Long-lived SSE connections can be dropped by proxies or load balancers when they see no data for a period. The `OpenAPILink` is configured to send periodic keep-alive pings:
+
+```typescript apps/web/src/lib/orpc-client.ts
+const link = new OpenAPILink(contract, {
+  url: `${window.location.origin}/api/rpc`,
+  eventIteratorKeepAliveEnabled: true,
+  eventIteratorKeepAliveInterval: 5000, // ping every 5 seconds
+  eventIteratorKeepAliveComment: "",
+});
+```
+
+The `AbortSignal` passed to `streamFn` is wired through to the underlying `fetch` call. When TanStack Query cleans up the query (e.g. the component unmounts), it aborts the signal, which closes the SSE connection on the client side.
+
+## Rendering static + live messages together
+
+The component merges the static snapshot (from `useSuspenseQueries`) with the live stream (from `useQuery`) in the JSX:
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/index.tsx
+const [{ data: channel }, { data: messages }] = useSuspenseQueries({
+  queries: [
+    orpc.chat.channel.getChannel.queryOptions({ input: { uuid } }),
+    orpc.chat.message.getChannelMessages.queryOptions({ input: { uuid } }),
+  ],
+});
+
+// ...
+
+<div className="space-y-2 p-4">
+  {messages.map((message) => (
+    <MessageBox key={message.uuid} message={message} />
+  ))}
+  {liveMessages?.map((message) => (
+    <MessageBox key={message.uuid} message={message} />
+  ))}
+</div>
+```
+
+`liveMessages` starts as `undefined` (before the first SSE event) and becomes an array that grows as the server pushes new messages. The `?.map` safely handles the initial `undefined` state.
+
+## Auto-scroll
+
+The `useAutoScroll` hook watches the total message count and scrolls to the bottom whenever a new message arrives:
+
+```tsx apps/web/src/routes/_protected/chat.$uuid/index.tsx
+const { chatContainerRef, handleScroll } = useAutoScroll(
+  messages.length + (liveMessages?.length ?? 0)
+);
+```
+
+## Connection status indicator
+
+The streaming query exposes `fetchStatus` and `isError` which the `LiveMessagesStatusIndicator` component translates into a coloured badge:
+
+```tsx apps/web/src/components/live-messages-status-indicator.tsx
+function LiveMessagesStatusIndicator({
+  isError,
+  fetchStatus,
+}: {
+  isError: boolean;
+  fetchStatus: FetchStatus;
+}) {
+  const status = isError
+    ? "error"
+    : fetchStatus === "idle"
+      ? "connecting"
+      : "connected";
+  const animated = status !== "error";
+
+  return (
+    <Badge className="flex items-center gap-1.5 capitalize" variant="outline">
+      <span className="relative flex size-2">
+        {animated && (
+          <span className={cn("absolute inline-flex size-2 animate-ping rounded-full", {
+            "bg-yellow-500": status === "connecting",
+            "bg-green-500": status === "connected",
+          })} />
+        )}
+        <span className={cn("relative inline-flex size-2 rounded-full", {
+          "bg-red-500": status === "error",
+          "bg-yellow-500": status === "connecting",
+          "bg-green-500": status === "connected",
+        })} />
+      </span>
+      {status}
+    </Badge>
+  );
+}
+```
+
+| `fetchStatus` | `isError` | Displayed status | Colour |
+|---|---|---|---|
+| `"fetching"` | `false` | connected | Green (pulsing) |
+| `"idle"` | `false` | connecting | Yellow (pulsing) |
+| any | `true` | error | Red (static) |
+
+<Warning>
+  `liveMessages` only contains messages received after the component mounted. Historical messages come from `getChannelMessages`. Avoid using `liveMessages` alone as a source of truth for the full chat history.
+</Warning>
