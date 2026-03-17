@@ -1,0 +1,156 @@
+{
+  "projectType": "saas",
+  "projectName": "Hono oRPC Chat",
+  "projectDescription": "A modern TypeScript full-stack chat application showcasing end-to-end type safety with Hono, oRPC, Drizzle ORM, Better-Auth, TanStack Router/Query, and AI integration via Vercel AI SDK.",
+  "theme": "palm",
+  "primaryColor": "#6366f1",
+  "lightColor": "#818cf8",
+  "darkColor": "#4f46e5",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Overview",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "project-structure"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/monorepo",
+              "architecture/type-safety"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Backend",
+        "groups": [
+          {
+            "group": "Hono & oRPC",
+            "pages": [
+              "backend/hono-orpc",
+              "backend/contracts",
+              "backend/handlers",
+              "backend/middleware"
+            ]
+          },
+          {
+            "group": "Database",
+            "pages": [
+              "backend/database/drizzle-orm",
+              "backend/database/schema",
+              "backend/database/migrations"
+            ]
+          },
+          {
+            "group": "Authentication",
+            "pages": [
+              "backend/auth/better-auth",
+              "backend/auth/providers"
+            ]
+          },
+          {
+            "group": "Real-Time",
+            "pages": [
+              "backend/realtime/sse-streaming",
+              "backend/realtime/event-publisher"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Frontend",
+        "groups": [
+          {
+            "group": "React Stack",
+            "pages": [
+              "frontend/overview",
+              "frontend/tanstack-router",
+              "frontend/tanstack-query"
+            ]
+          },
+          {
+            "group": "oRPC Client",
+            "pages": [
+              "frontend/orpc-client",
+              "frontend/streaming-queries",
+              "frontend/mutations"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "AI Integration",
+        "groups": [
+          {
+            "group": "AI Setup",
+            "pages": [
+              "ai/overview",
+              "ai/models",
+              "ai/tools"
+            ]
+          },
+          {
+            "group": "Channel AI",
+            "pages": [
+              "ai/channel-settings",
+              "ai/response-generation"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api-reference/overview",
+              "api-reference/health",
+              "api-reference/auth",
+              "api-reference/channels",
+              "api-reference/messages",
+              "api-reference/users"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "End-to-end TypeScript type safety from database to UI via oRPC contracts",
+    "Real-time message streaming with Server-Sent Events (SSE)",
+    "AI assistant integration with tool calling via Vercel AI SDK and OpenRouter",
+    "Social and email/password authentication with Better-Auth",
+    "Channel management with role-based permissions (owner, member)",
+    "Drizzle ORM with auto-generated Zod schemas from table definitions",
+    "TanStack Router file-based routing with route guards and prefetching",
+    "TanStack Query integration with automatic oRPC query options generation",
+    "Monorepo architecture with Bun workspaces for shared types and utilities",
+    "Auto-generated OpenAPI documentation from oRPC contracts and Zod schemas"
+  ],
+  "publicApiSurface": [
+    "GET /api/rpc/chat/channel - Get user's channels",
+    "POST /api/rpc/chat/channel - Create a new channel",
+    "GET /api/rpc/chat/channel/{uuid} - Get a channel by id",
+    "DELETE /api/rpc/chat/channel/{uuid} - Delete a channel",
+    "POST /api/rpc/chat/channel/{uuid}/leave - Leave a channel",
+    "POST /api/rpc/chat/channel/{uuid}/remove-member - Remove a member",
+    "POST /api/rpc/chat/channel/{uuid}/add-members - Add members to a channel",
+    "GET /api/rpc/chat/channel/{uuid}/settings - Get channel settings",
+    "POST /api/rpc/chat/channel/{uuid}/settings - Set channel settings",
+    "GET /api/rpc/chat/channel/{uuid}/message - Get channel messages",
+    "POST /api/rpc/chat/channel/{uuid}/message - Send a message",
+    "GET /api/rpc/chat/channel/{uuid}/message/stream - Stream messages (SSE)",
+    "POST /api/rpc/user/search - Search for users",
+    "GET /api/auth/** - Better-Auth endpoints (login, signup, OAuth)",
+    "POST /api/auth/** - Better-Auth endpoints (session, signout)"
+  ]
+}
